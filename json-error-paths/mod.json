@@ -1,0 +1,7 @@
+{
+	"id": "json-error-paths",
+	"name": "JSON Error Paths",
+	"author": "shelvacu",
+	"description": "Make json.encode errors say *where* in the structure the bad value was, instead of just \"unexpected type 'function'\". Also removes the array-sorting special case for arrays of non-tables.",
+	"version": "1.0.0"
+}
