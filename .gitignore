@@ -1,0 +1,4 @@
+# Beatblock Plus writes these into a mod's own directory at runtime
+.lovelyignore
+.nolovelyignore
+config.json
