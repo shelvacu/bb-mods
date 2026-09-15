@@ -1,0 +1,51 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+# Dump a record of every finished play, next to where the results screen
+# already persists savedata/playedlevels.json.
+#
+# loadedImagedata is filtered out of the metadata copy because it's a live
+# love ImageData object, which json.encode can't represent.
+#
+# The `end` in the pattern closes the `if` that guards the playedlevels write,
+# so the payload lands outside it and runs unconditionally.
+[[patches]]
+[patches.pattern]
+target = "states/Results.lua"
+pattern = '''
+dpf.saveJson("savedata/playedlevels.json", self.playedLevelsJson)
+end
+'''
+position = "after"
+payload = '''
+local filteredMetadata = {}
+for k, v in pairs(self.level.metadata) do
+	if k ~= "loadedImagedata" then
+		filteredMetadata[k] = v
+	end
+end
+local vacuPlayHistoryRecord = {
+	levelPath = cLevel,
+	level = filteredMetadata,
+	variant = self.variant,
+	pctGrade = self.pctGrade,
+	misses = self.misses,
+	barelies = self.barelies,
+	timesPlayed = self.timesPlayed,
+	maxHits = self.maxHits,
+	rateMod = self.rateMod,
+	paused = self.paused,
+	accessibility = {
+		taps = savedata.options.accessibility.taps,
+		sides = savedata.options.accessibility.sides,
+		vfx = savedata.options.accessibility.vfx,
+		barelies = savedata.options.accessibility.barelies,
+	},
+	costume = savedata.costumes.currentCostume,
+	theFunnyIsActivated = TheFunnyIsActivated,
+}
+dpf.saveJson("savedata/vacu-play-history/" .. os.time() .. ".json", vacuPlayHistoryRecord)
+'''
+match_indent = true
+times = 1
