@@ -1,0 +1,7 @@
+{
+	"id": "costume-draw-stick",
+	"name": "Per-Costume Paddle Handle",
+	"author": "shelvacu",
+	"description": "Adds a `vacuDrawStick` field to costume.json. Set it to false to hide the paddle handle/stick for that costume. Defaults to true, matching vanilla.",
+	"version": "1.0.0"
+}
