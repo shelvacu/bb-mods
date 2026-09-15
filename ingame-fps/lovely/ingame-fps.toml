@@ -1,0 +1,20 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+# Tack the framerate onto the end of the accuracy text block that
+# GameManager:drawHud builds up (the barely/miss counter).
+[[patches]]
+[patches.pattern]
+target = "obj/GameManager.lua"
+pattern = '''
+elseif cs.misses > 1 then
+text_print = text_print .. '\n' .. cs.misses .. loc.get("accuracyMissPlural")
+end
+'''
+position = "after"
+payload = '''
+text_print = text_print .. '\n' .. love.timer.getFPS() .. 'fps'
+'''
+match_indent = true
+times = 1
