@@ -1,0 +1,7 @@
+{
+	"id": "editor-text-difficulty",
+	"name": "Text Variant Difficulty",
+	"author": "shelvacu",
+	"description": "Let a chart variant's difficulty be free text (\"??\", \"EX\", ...) in the editor instead of being forced to an integer.",
+	"version": "1.0.0"
+}
