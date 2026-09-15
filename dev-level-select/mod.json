@@ -1,0 +1,7 @@
+{
+	"id": "dev-level-select",
+	"name": "Dev Level Select",
+	"author": "shelvacu",
+	"description": "Always show the developer level select on the main menu, even in release builds.",
+	"version": "1.0.0"
+}
