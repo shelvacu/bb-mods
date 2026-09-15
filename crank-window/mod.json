@@ -1,0 +1,7 @@
+{
+	"id": "crank-window",
+	"name": "Crank Window",
+	"author": "shelvacu",
+	"description": "Moves the OS window every frame so that Cranky stays in the same spot on your desktop, instead of the paddle moving around inside a fixed window. Windowed mode only.",
+	"version": "1.0.0"
+}
