@@ -1,0 +1,7 @@
+{
+	"id": "deco-id-missing",
+	"name": "Fix Decos Without IDs",
+	"author": "shelvacu",
+	"description": "Give every deco/textdeco event that has a blank id the id \"ID_MISSING\", so it renders instead of silently disappearing.",
+	"version": "1.0.0"
+}
