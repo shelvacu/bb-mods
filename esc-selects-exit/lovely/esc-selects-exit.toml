@@ -1,0 +1,50 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+# Jump the selection to the entry marked by RadialList:setExit() when the
+# `back` input is pressed. Note that this is the literal "back" input (escape),
+# not self.control.back, which is the rotate-backwards control that the two
+# blocks above this insertion point handle.
+#
+# Anchored on the whole self.control.fwd block because `moved = true` on its own
+# appears several times in RadialList:update.
+[[patches]]
+[patches.pattern]
+target = "obj/RadialList.lua"
+pattern = '''
+if maininput:pressed(self.control.fwd) then
+self.selection = self.selection + 1
+
+if self.options[self.submenu][self.selection] and self.options[self.submenu][self.selection].blocked then
+self.selection = self.selection + 1
+end
+
+moved = true
+end
+'''
+position = "after"
+payload = '''
+if maininput:pressed("back") and self.exitIndex ~= nil and self.submenu == "main" then
+	self.selection = self.exitIndex
+
+	moved = true
+end
+'''
+match_indent = true
+times = 1
+
+# Mark "exit game" as the exit entry of the main menu. This has to run right
+# after the option is added, since setExit() records the current option count.
+[[patches]]
+[patches.pattern]
+target = "states/Menu.lua"
+pattern = '''
+self.mainMenu:addOption('exitgame',function()
+love.event.quit()
+end, 17*6, nil, sprites.menu.quit)
+'''
+position = "after"
+payload = "self.mainMenu:setExit()"
+match_indent = true
+times = 1
