@@ -30,3 +30,15 @@ Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissecti
 ## Misc
 
 - The game's `json.encode` emits newlines; don't assume one-line JSON.
+
+## Judging is framerate-dependent
+
+- Blocks are judged on the first frame with `cBeat >= hb`, using the paddle
+  angle at that frame (`Block.lua` update).
+- The paddle angle cap, `max(15, smallest paddle size)` degrees, is per
+  frame and not scaled by `dt`.
+- Tap timing comes from the frame's `cBeat` at the moment
+  `maininput:pressed` fires, not from the real input timestamp.
+
+So any change to the update step sizes changes the judgements. This is why
+`replay` replays the recorded steps exactly.
