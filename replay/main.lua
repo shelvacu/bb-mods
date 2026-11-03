@@ -1,0 +1,1098 @@
+-- Replay: record the input of every finished play, then watch/scrub it in
+-- game or export it frame-by-frame as PNGs.
+--
+-- A recording is one entry per Game state update after the level has started:
+-- the dt it was given, the real time since the previous entry, and whatever
+-- the hooks saw during it (the beat read off the song, the tap input, and the
+-- player's final angle). Replay feeds those back through the same update calls,
+-- so judgements come out the same as the original play.
+
+VacuReplay = VacuReplay or {}
+local R = VacuReplay
+local cfg = mod.config
+
+local DIR = "savedata/vacu-replays"
+local MAGIC = "VACUREPLAY1\n"
+local BEAT_Q = 1e6
+local ANGLE_Q = 1024
+local US = 1e6
+
+local rec = nil
+
+local function round(x)
+	return math.floor(x + 0.5)
+end
+
+local function reseed(seed)
+	math.randomseed(seed)
+	love.math.setRandomSeed(seed)
+end
+
+-- --- codec -------------------------------------------------------------------
+
+local function putU(buf, n)
+	while n >= 128 do
+		buf[#buf + 1] = string.char(n % 128 + 128)
+		n = math.floor(n / 128)
+	end
+	buf[#buf + 1] = string.char(n)
+end
+
+local function putS(buf, n)
+	putU(buf, n >= 0 and n * 2 or -n * 2 - 1)
+end
+
+local function encodeFrames(frames)
+	local buf = {}
+	local pdt, pb1, pb2, pa = 0, 0, 0, 0
+	for _, f in ipairs(frames) do
+		putU(buf, #f.beats + #f.taps * 8 + #f.angles * 64
+			+ (f.pause and 512 or 0) + (f.resume and 1024 or 0) + (f.extPause and 2048 or 0))
+		putS(buf, f.dtq - pdt)
+		pdt = f.dtq
+		putS(buf, f.rq - f.dtq)
+		for _, b in ipairs(f.beats) do
+			putS(buf, b - (2 * pb1 - pb2))
+			pb2, pb1 = pb1, b
+		end
+		for _, t in ipairs(f.taps) do
+			putU(buf, t)
+		end
+		for _, a in ipairs(f.angles) do
+			putS(buf, a - pa)
+			pa = a
+		end
+	end
+	return table.concat(buf)
+end
+
+local function decodeFrames(s, count)
+	local pos = 1
+	local function u()
+		local n, mul = 0, 1
+		while true do
+			local b = s:byte(pos)
+			if not b then
+				error("replay data is truncated")
+			end
+			pos = pos + 1
+			if b < 128 then
+				return n + b * mul
+			end
+			n = n + (b - 128) * mul
+			mul = mul * 128
+		end
+	end
+	local function sv()
+		local n = u()
+		if n % 2 == 0 then
+			return n / 2
+		end
+		return -(n + 1) / 2
+	end
+
+	local frames = {}
+	local pdt, pb1, pb2, pa = 0, 0, 0, 0
+	local t = 0
+	for i = 1, count do
+		local flags = u()
+		local f = {
+			beats = {},
+			taps = {},
+			angles = {},
+			pause = flags % 1024 >= 512,
+			resume = flags % 2048 >= 1024,
+			extPause = flags >= 2048,
+		}
+		pdt = pdt + sv()
+		f.dt = pdt * 60 / US
+		t = t + (pdt + sv()) / US
+		f.t = t
+		for _ = 1, flags % 8 do
+			local b = sv() + 2 * pb1 - pb2
+			pb2, pb1 = pb1, b
+			f.beats[#f.beats + 1] = b / BEAT_Q
+		end
+		for _ = 1, math.floor(flags / 8) % 8 do
+			f.taps[#f.taps + 1] = u()
+		end
+		for _ = 1, math.floor(flags / 64) % 8 do
+			pa = pa + sv()
+			f.angles[#f.angles + 1] = pa / ANGLE_Q
+		end
+		frames[i] = f
+	end
+	return frames
+end
+
+-- json.encode chokes on functions and userdata (variants can carry loaded
+-- images), so copy out just the plain data.
+local function plain(v, depth)
+	local t = type(v)
+	if t == "string" or t == "number" or t == "boolean" then
+		return v
+	end
+	if t ~= "table" or depth > 8 then
+		return nil
+	end
+	local out = {}
+	for k, x in pairs(v) do
+		if type(k) == "string" or type(k) == "number" then
+			out[k] = plain(x, depth + 1)
+		end
+	end
+	return out
+end
+
+local function parseReplay(data)
+	if data:sub(1, #MAGIC) ~= MAGIC then
+		return nil, "not a replay file"
+	end
+	-- the game's json.encode puts newlines in, so the header is length-prefixed
+	local nl = data:find("\n", #MAGIC + 1, true)
+	local len = nl and tonumber(data:sub(#MAGIC + 1, nl - 1))
+	if not len then
+		return nil, "replay header is truncated"
+	end
+	local headerEnd = nl + len
+	local ok, header = pcall(json.decode, data:sub(nl + 1, headerEnd))
+	if not ok then
+		return nil, "bad replay header: " .. tostring(header)
+	end
+	local ok2, frames = pcall(function()
+		return decodeFrames(love.data.decompress("string", "zlib", data:sub(headerEnd + 1)), header.frames)
+	end)
+	if not ok2 then
+		return nil, "bad replay data: " .. tostring(frames)
+	end
+	return header, frames
+end
+
+-- --- settings that change how a play is judged or drawn ----------------------
+
+local SETTINGS = {
+	{ "options", "accessibility" },
+	{ "options", "game", "inputOffset" },
+	{ "options", "game", "hidePaddle" },
+	{ "options", "game", "disableClick" },
+	{ "costumes", "currentCostume" },
+}
+
+local function getPath(path)
+	local t = savedata
+	for i = 1, #path - 1 do
+		t = t and t[path[i]]
+	end
+	return t, path[#path]
+end
+
+local function captureSettings()
+	local out = {}
+	for _, path in ipairs(SETTINGS) do
+		local t, k = getPath(path)
+		out[table.concat(path, ".")] = t and plain(t[k], 0)
+	end
+	return out
+end
+
+-- Swaps the given settings into savedata and returns what was there, so
+-- calling it again with the return value undoes it. With `merge`, recorded
+-- tables are laid over a copy of the current ones, so options added since the
+-- recording keep their current value instead of going missing.
+local function swapSettings(settings, merge)
+	local old = {}
+	for _, path in ipairs(SETTINGS) do
+		local key = table.concat(path, ".")
+		local t, k = getPath(path)
+		local v = settings[key]
+		if t and v ~= nil then
+			if merge and type(v) == "table" and type(t[k]) == "table" then
+				local merged = {}
+				for mk, mv in pairs(t[k]) do
+					merged[mk] = mv
+				end
+				for mk, mv in pairs(v) do
+					merged[mk] = mv
+				end
+				v = merged
+			end
+			old[key] = t[k]
+			t[k] = v
+		end
+	end
+	return old
+end
+
+local baseSave = sdfunc.save
+function sdfunc.save(...)
+	local p = R.player
+	if p and p.realSettings then
+		local replaySettings = swapSettings(p.realSettings)
+		local res = { baseSave(...) }
+		swapSettings(replaySettings)
+		return unpack(res)
+	end
+	return baseSave(...)
+end
+
+-- --- recording ---------------------------------------------------------------
+
+local function newFrame()
+	return { beats = {}, taps = {}, angles = {} }
+end
+
+local function slug(s)
+	s = tostring(s or "replay"):gsub("[^%w%-_ ]", ""):gsub("%s+", "_")
+	if s == "" then
+		s = "replay"
+	end
+	return s:sub(1, 48)
+end
+
+local function saveRecording(r)
+	local g = r.state
+	local duration = 0
+	for _, f in ipairs(r.frames) do
+		duration = duration + f.rq / US
+	end
+	local metadata = g.level and g.level.metadata or {}
+	local header = {
+		version = 1,
+		level = r.level,
+		cLevel = r.cLevel,
+		variant = plain(r.variant, 0),
+		songName = metadata.songName,
+		artist = metadata.artist,
+		rateMod = r.rateMod,
+		seed = r.seed,
+		settings = r.settings,
+		recordedAt = os.time(),
+		frames = #r.frames,
+		duration = duration,
+		result = {
+			misses = g.misses,
+			barelies = g.barelies,
+			hits = g.hits,
+			maxHits = g.maxHits,
+			maxCombo = g.maxCombo,
+		},
+	}
+	local blob = love.data.compress("string", "zlib", encodeFrames(r.frames), 9)
+	love.filesystem.createDirectory(DIR)
+	local path = DIR .. "/" .. header.recordedAt .. "-" .. slug(metadata.songName) .. ".bbreplay"
+	local headerJson = json.encode(header)
+	if love.filesystem.write(path, MAGIC .. #headerJson .. "\n" .. headerJson .. blob) then
+		R.lastSaved = path
+		log("saved replay " .. path .. " (" .. #r.frames .. " frames, " .. #blob .. " bytes)")
+	else
+		log("failed to write replay " .. path, "warning")
+	end
+end
+
+-- Called with the update loop's own dt, from the Gamestate.update wrapper.
+local baseUpdate = Gamestate.update
+
+local function recordUpdate(self, dt)
+	local wasPending, wasPaused = self.startPending, self.paused
+	if not rec.started then
+		baseUpdate(self, dt)
+		if wasPending and not self.startPending then
+			rec.started = true
+			rec.rateMod = self.rateMod
+			rec.endPaused = self.paused
+			rec.pendingReal = 0
+			reseed(rec.seed + 1)
+		end
+		return
+	end
+
+	local f = newFrame()
+	f.extPause = wasPaused and not rec.endPaused
+	rec.cur = f
+	baseUpdate(self, dt)
+	rec.cur = nil
+	f.pause = (not wasPaused) and self.paused
+	f.resume = wasPaused and not self.paused
+	rec.endPaused = self.paused
+	f.dtq = round(dt * US / 60)
+	f.rq = round(rec.pendingReal * US)
+	rec.pendingReal = 0
+	if #f.beats > 7 or #f.taps > 7 or #f.angles > 7 then
+		rec.broken = true
+	end
+	rec.frames[#rec.frames + 1] = f
+end
+
+-- --- replay ------------------------------------------------------------------
+
+local Player = {}
+Player.__index = Player
+
+local function noInput()
+	return false
+end
+
+local function leaveCurrentState()
+	if cs.leave then
+		cs:leave()
+	end
+	if cs.menuMusicManager then
+		cs.menuMusicManager:stop()
+	end
+	if cs.bg then
+		cs.bg.delete = true
+	end
+	em.clear()
+end
+
+function Player:spawn()
+	local p = self
+	cLevel = self.header.cLevel
+	local g = bs.load("Game")
+	cs = g
+	g.rateMod = self.header.rateMod
+	self.state = g
+	self.started = false
+	self.idx = 1
+	self.pos = 0
+	self.clock = 0
+	self.finished = false
+	self.reachedResults = false
+	self.desync = 0
+	self.lastBeat, self.lastAngle, self.lastRealT, self.consumed = nil, nil, 0, 0
+
+	g.goToResults = function(st)
+		st.results = true
+		p.reachedResults = true
+	end
+	g.restartLevel = function() end
+	g.quitLevel = function()
+		p:requestExit()
+	end
+	local basePause = g.pauseGame
+	g.pauseGame = function(st)
+		if p.allowPause then
+			return basePause(st)
+		end
+	end
+
+	g:init(self.header.level, self.header.variant)
+	g.pauseTimer = 0
+end
+
+function R.watch(data, name)
+	local header, frames = parseReplay(data)
+	if not header then
+		log("can't play replay " .. tostring(name) .. ": " .. frames, "warning")
+		R.message = "can't play replay: " .. frames
+		return
+	end
+
+	local p = setmetatable({
+		header = header,
+		frames = frames,
+		name = name and name:gsub("^.*/", ""):gsub("%.bbreplay$", "") or "replay",
+		total = #frames > 0 and frames[#frames].t or 0,
+		speed = 1,
+		paused = false,
+		showOverlay = true,
+	}, Player)
+
+	leaveCurrentState()
+	R.player = p
+	p.realSettings = swapSettings(header.settings or {}, true)
+	p.mouseHidden = mouse.hidden
+	mouse.hidden = true
+	p:spawn()
+end
+
+function R.watchFile(path)
+	local data = love.filesystem.read(path)
+	if not data then
+		R.message = "can't read " .. path
+		return
+	end
+	R.watch(data, path)
+end
+
+function Player:mute(on)
+	if on and not self.savedVolume then
+		self.savedVolume = love.audio.getVolume()
+		love.audio.setVolume(0)
+	elseif not on and self.savedVolume then
+		love.audio.setVolume(self.savedVolume)
+		self.savedVolume = nil
+	end
+end
+
+function Player:cleanup()
+	R.player = nil
+	self:mute(false)
+	if self.realSettings then
+		swapSettings(self.realSettings)
+		self.realSettings = nil
+	end
+	mouse.hidden = self.mouseHidden
+	if self.export then
+		self:stopExport()
+	end
+end
+
+function Player:requestExit()
+	R.queue = function()
+		local g = self.state
+		self:cleanup()
+		if cs ~= g then
+			return
+		end
+		g:leave()
+		local rd = returnData or { state = "Menu", vars = {} }
+		cs = bs.load(rd.state)
+		for k, v in pairs(rd.vars or {}) do
+			cs[k] = v
+		end
+		cs:init()
+	end
+end
+
+-- Restart the level from scratch and fast-forward to `t`.
+function Player:restartAt(t)
+	self.state:leave()
+	self:spawn()
+	self.seekTarget = t
+end
+
+function Player:seek(t)
+	t = math.max(0, math.min(t, self.total))
+	if t < self.pos or not self.started and self.pos > 0 then
+		self:restartAt(t)
+	else
+		self.seekTarget = t
+	end
+end
+
+-- Which baton methods return true during a replayed step, standing in for the
+-- keypresses that paused/resumed the original play at the same point.
+local function stepInput(f)
+	return function(_, name)
+		return (name == "pause" and f.pause) or (name == "back" and f.resume) or false
+	end
+end
+
+function Player:step(f, synthetic)
+	local g = self.state
+	self.cur = f
+	self.bi, self.ti, self.ai = 0, 0, 0
+
+	if f.extPause then
+		self.allowPause = true
+		g:pauseGame()
+		self.allowPause = false
+	end
+
+	local savedDt = dt
+	dt = f.dt
+	maininput.pressed = stepInput(f)
+	maininput.released = noInput
+	maininput.down = noInput
+	self.allowPause = true
+	local ok, err = pcall(baseUpdate, g, f.dt)
+	self.allowPause = false
+	maininput.pressed, maininput.released, maininput.down = nil, nil, nil
+	dt = savedDt
+	self.cur = nil
+	if not ok then
+		error(err, 0)
+	end
+
+	-- The original's goToResults cleared the entities partway through its last
+	-- frame, so the player never consumed that frame's angle.
+	if not synthetic then
+		if not self.reachedResults and (self.bi ~= #f.beats or self.ti ~= #f.taps or self.ai ~= #f.angles) then
+			self.desync = self.desync + 1
+		end
+		self.lastBeat = f.beats[#f.beats] or self.lastBeat
+		self.lastAngle = f.angles[#f.angles] or self.lastAngle
+		self.lastRealT = f.t
+		self.consumed = 0
+	end
+	self.pos = f.t
+end
+
+-- An extra step at time t, partway to the next recorded frame, with the beat
+-- and angle interpolated and that frame's dt split between the two.
+function Player:interpolatedStep(t)
+	local f = self.frames[self.idx]
+	if not f or not self.lastBeat or not self.lastAngle or t <= self.pos
+		or #f.beats ~= 1 or #f.angles ~= 1 or f.pause or f.resume or f.extPause then
+		return
+	end
+	local span = f.t - self.lastRealT
+	if span <= 0 then
+		return
+	end
+	local a = (t - self.lastRealT) / span
+	local da = (f.angles[1] - self.lastAngle + 180) % 360 - 180
+	local stepDt = f.dt * (t - self.pos) / span
+	local taps = {}
+	for i = 1, #f.taps do
+		taps[i] = 0
+	end
+	self:step({
+		t = t,
+		dt = stepDt,
+		beats = { self.lastBeat + (f.beats[1] - self.lastBeat) * a },
+		angles = { self.lastAngle + da * a },
+		taps = taps,
+	}, true)
+	self.consumed = self.consumed + stepDt
+end
+
+function Player:advanceTo(t, budget)
+	local deadline = budget and love.timer.getTime() + budget
+	while self.idx <= #self.frames and self.frames[self.idx].t <= t do
+		local f = self.frames[self.idx]
+		if self.consumed > 0 then
+			f = setmetatable({ dt = f.dt - self.consumed }, { __index = f })
+		end
+		self.idx = self.idx + 1
+		self:step(f)
+		if cs ~= self.state then
+			return
+		end
+		if deadline and love.timer.getTime() > deadline then
+			return
+		end
+	end
+	if self.idx > #self.frames and not self.finished then
+		self.finished = true
+		self:setPaused(true)
+	end
+end
+
+function Player:syncAudio()
+	local src = cs.source
+	if not (src and src.source) or self.export or self.seekTarget then
+		return
+	end
+	local pitch = (cs.rateMod or 1) * self.speed
+	if src.pitch ~= pitch then
+		src:setPitch(pitch)
+	end
+	local tp = src:findTimingPointByBeat(cs.cBeat)
+	local want = tp.time + (cs.cBeat - tp.beat) * 60 / tp.bpm
+	if math.abs(src:getTime() - want) > 0.05 then
+		src:setTime(want)
+	end
+end
+
+function Player:setPaused(paused)
+	self.paused = paused
+	local src = self.state.source
+	if paused and src and src.source then
+		src.source:pause()
+	end
+end
+
+function Player:update(g, realDt)
+	local d = love.timer.getDelta()
+
+	if not self.started then
+		local savedPressed = maininput.pressed
+		maininput.pressed = noInput
+		baseUpdate(g, realDt)
+		maininput.pressed = savedPressed
+		if not g.startPending then
+			self.started = true
+			reseed(self.header.seed + 1)
+		end
+	elseif self.seekTarget then
+		self:mute(true)
+		self:advanceTo(self.seekTarget, 0.03)
+		if self.pos >= self.seekTarget or self.finished or self.frames[self.idx].t > self.seekTarget then
+			self.clock = self.seekTarget
+			self.seekTarget = nil
+			if not self.export then
+				self:mute(false)
+			end
+			if self.paused then
+				self:setPaused(true)
+			end
+		end
+	elseif self.export then
+		self:exportUpdate()
+	elseif not self.paused then
+		self.clock = math.min(self.clock + d * self.speed, self.total)
+		self:advanceTo(self.clock)
+	end
+
+	love.mouse.setVisible(true)
+	love.mouse.setRelativeMode(false)
+	love.mouse.setGrabbed(false)
+end
+
+-- --- hooks -------------------------------------------------------------------
+
+function R.beatHook()
+	if rec and rec.cur and cs == rec.state then
+		local b = rec.cur.beats
+		b[#b + 1] = round(cs.cBeat * BEAT_Q)
+	end
+	local p = R.player
+	if p and p.cur then
+		p.bi = p.bi + 1
+		local b = p.cur.beats[p.bi]
+		if b then
+			cs.cBeat = b
+		end
+		p:syncAudio()
+	end
+end
+
+function R.angleHook(pl)
+	if pl ~= cs.p then
+		return
+	end
+	if rec and rec.cur and cs == rec.state then
+		local a = rec.cur.angles
+		a[#a + 1] = round(pl.angle * ANGLE_Q)
+	end
+	local p = R.player
+	if p and p.cur then
+		p.ai = p.ai + 1
+		local a = p.cur.angles[p.ai]
+		if a then
+			pl.angle = a
+		end
+	end
+end
+
+local baseGetTapInputs = GameManager.getTapInputs
+function GameManager:getTapInputs()
+	local p = R.player
+	if p and p.cur then
+		p.ti = p.ti + 1
+		local t = p.cur.taps[p.ti] or 0
+		return t % 2 == 1, t >= 2
+	end
+	local pressed, released = baseGetTapInputs(self)
+	if rec and rec.cur and cs == rec.state then
+		local t = rec.cur.taps
+		t[#t + 1] = (pressed and 1 or 0) + (released and 2 or 0)
+	end
+	return pressed, released
+end
+
+local baseInit = Gamestate.init
+function Gamestate:init(...)
+	if self.name == "Game" then
+		local p = R.player
+		if p and p.state == self then
+			reseed(p.header.seed)
+		else
+			rec = nil
+			if cfg.record and not self.marathonData then
+				local level, variant = ...
+				rec = {
+					state = self,
+					seed = love.math.random(0, 2 ^ 31 - 1),
+					level = level,
+					cLevel = cLevel,
+					variant = variant,
+					settings = captureSettings(),
+					frames = {},
+					pendingReal = 0,
+				}
+				reseed(rec.seed)
+			end
+		end
+	end
+	return baseInit(self, ...)
+end
+
+function Gamestate:update(dt)
+	local p = R.player
+	if p and p.state == self then
+		return p:update(self, dt)
+	end
+	if rec and rec.state == self then
+		return recordUpdate(self, dt)
+	end
+	return baseUpdate(self, dt)
+end
+
+-- --- PNG export --------------------------------------------------------------
+
+local WORKER = [[
+require("love.image")
+require("love.filesystem")
+local jobs, done = ...
+while true do
+	local job = jobs:demand()
+	if job == "stop" then
+		return
+	end
+	love.filesystem.write(job[1], job[2]:encode("png"))
+	job[2]:release()
+	done:push(true)
+end
+]]
+
+function Player:startExport()
+	local fps = math.max(1, math.floor(cfg.exportFps or 60))
+	local scale = math.max(1, math.floor(cfg.exportScale or 3))
+	local dir = DIR .. "/" .. self.name .. "-" .. fps .. "fps"
+	love.filesystem.createDirectory(dir)
+
+	local ex = {
+		fps = fps,
+		scale = scale,
+		dir = dir,
+		n = 0,
+		sent = 0,
+		doneCount = 0,
+		jobs = love.thread.newChannel(),
+		done = love.thread.newChannel(),
+		workers = {},
+		canvas = love.graphics.newCanvas(project.res.x * scale, project.res.y * scale),
+	}
+	local code = love.filesystem.newFileData(WORKER, "vacu-replay-png.lua")
+	for i = 1, math.max(1, math.floor(cfg.exportThreads or 4)) do
+		local th = love.thread.newThread(code)
+		th:start(ex.jobs, ex.done)
+		ex.workers[i] = th
+	end
+	self.export = ex
+	self.paused = false
+	self.seekTarget = nil
+	self:mute(true)
+	self:restartAt(0)
+	self.seekTarget = nil
+end
+
+function Player:stopExport()
+	local ex = self.export
+	self.export = nil
+	for _ = 1, #ex.workers do
+		ex.jobs:push("stop")
+	end
+	for _, th in ipairs(ex.workers) do
+		local err = th:getError()
+		if err then
+			log("replay png worker: " .. err, "warning")
+		end
+	end
+	self:mute(false)
+end
+
+function Player:exportUpdate()
+	local ex = self.export
+	while ex.done:pop() do
+		ex.doneCount = ex.doneCount + 1
+	end
+	for _, th in ipairs(ex.workers) do
+		local err = th:getError()
+		if err then
+			R.message = "export failed: " .. err
+			self:stopExport()
+			return
+		end
+	end
+
+	if ex.ending then
+		if ex.doneCount >= ex.sent then
+			self:writeMuxHint()
+			R.message = "exported " .. ex.sent .. " frames to "
+				.. love.filesystem.getSaveDirectory() .. "/" .. ex.dir
+			self:stopExport()
+			self.paused = true
+		end
+		return
+	end
+	if ex.sent - ex.doneCount >= #ex.workers * 2 then
+		return
+	end
+
+	if (ex.n - 1) / ex.fps >= self.total then
+		ex.ending = true
+		return
+	end
+	local t = ex.n / ex.fps
+	self:advanceTo(t)
+	local src = cs.source
+	if not ex.songStart and src and src.source and cs.preloadSoundData then
+		ex.songStart = self.pos - src:getTime() / (cs.rateMod or 1)
+		local path = cLevel .. cs.preloadSoundData.path
+		ex.songFile = (love.filesystem.getRealDirectory(path) or "?") .. "/" .. path
+		ex.sampleRate = cs.soundData and cs.soundData:getSampleRate() or 44100
+	end
+	if cfg.exportInterpolate then
+		self:interpolatedStep(t)
+	end
+	self.clock = t
+	ex.capturePending = true
+	ex.n = ex.n + 1
+end
+
+-- The video starts at level start, the song somewhere after that. Pausing
+-- mid-play restarts the song, which this doesn't account for.
+function Player:writeMuxHint()
+	local ex = self.export
+	if not ex.songStart then
+		return
+	end
+	local rate = self.header.rateMod or 1
+	local filters = {}
+	if ex.songStart > 0 then
+		filters[#filters + 1] = string.format("adelay=%d:all=1", round(ex.songStart * 1000))
+	end
+	if rate ~= 1 then
+		filters[#filters + 1] = string.format("asetrate=%d,aresample=%d", round(ex.sampleRate * rate), ex.sampleRate)
+	end
+	local cmd = string.format("ffmpeg -framerate %d -i '%%06d.png' %s-i '%s' %s-c:v libx264 -pix_fmt yuv420p -shortest out.mp4\n",
+		ex.fps,
+		ex.songStart < 0 and string.format("-ss %.3f ", -ex.songStart) or "",
+		ex.songFile,
+		#filters > 0 and ("-af '" .. table.concat(filters, ",") .. "' ") or "")
+	love.filesystem.write(ex.dir .. "/ffmpeg.txt", cmd)
+end
+
+local function readback(canvas)
+	if love.graphics.readbackTexture then
+		return love.graphics.readbackTexture(canvas)
+	end
+	return canvas:newImageData()
+end
+
+function Player:capture()
+	local ex = self.export
+	ex.capturePending = false
+	local src = shuv.canvasShaded
+	local sw, sh = src:getDimensions()
+	local w, h = ex.canvas:getDimensions()
+
+	love.graphics.push("all")
+	love.graphics.setCanvas(ex.canvas)
+	love.graphics.origin()
+	love.graphics.clear(0, 0, 0, 1)
+	love.graphics.setColor(1, 1, 1, 1)
+	love.graphics.setBlendMode("alpha")
+	if cs.vfx and cs.vfx.chromaticAberration and cs.vfx.chromaticAberration.enabled then
+		love.graphics.setShader(shaders.chromaticAberration)
+	end
+	love.graphics.draw(src, 0, 0, 0, w / sw, h / sh)
+	love.graphics.pop()
+
+	local path = string.format("%s/%06d.png", ex.dir, ex.sent)
+	ex.jobs:push({ path, readback(ex.canvas) })
+	ex.sent = ex.sent + 1
+end
+
+-- --- overlay & controls ------------------------------------------------------
+
+local BAR_MARGIN = 20
+local BAR_HEIGHT = 8
+
+local function barRect()
+	local w, h = love.graphics.getDimensions()
+	return BAR_MARGIN, h - BAR_MARGIN - BAR_HEIGHT, w - BAR_MARGIN * 2, BAR_HEIGHT
+end
+
+local function fmtTime(t)
+	return string.format("%d:%04.1f", math.floor(t / 60), t % 60)
+end
+
+local font
+function Player:drawOverlay()
+	if not self.showOverlay and not self.export then
+		return
+	end
+	font = font or love.graphics.newFont(14)
+	love.graphics.push("all")
+	love.graphics.origin()
+	love.graphics.setShader()
+	love.graphics.setCanvas()
+	love.graphics.setFont(font)
+
+	local x, y, w, h = barRect()
+	local shownPos = self.seekTarget or self.pos
+	if self.dragging then
+		local mx = love.mouse.getX()
+		shownPos = math.max(0, math.min(1, (mx - x) / w)) * self.total
+	end
+	local frac = self.total > 0 and shownPos / self.total or 0
+
+	love.graphics.setColor(0, 0, 0, 0.6)
+	love.graphics.rectangle("fill", x - 4, y - 44, w + 8, h + 48)
+	love.graphics.setColor(1, 1, 1, 0.3)
+	love.graphics.rectangle("fill", x, y, w, h)
+	love.graphics.setColor(1, 1, 1, 1)
+	love.graphics.rectangle("fill", x, y, w * frac, h)
+
+	local status
+	if self.export then
+		local ex = self.export
+		status = string.format("EXPORTING %d fps  frame %d  %s / %s", ex.fps, ex.sent,
+			fmtTime(self.pos), fmtTime(self.total))
+	else
+		status = string.format("REPLAY  %s / %s  x%g%s%s", fmtTime(shownPos), fmtTime(self.total), self.speed,
+			self.paused and "  [paused]" or "", self.seekTarget and "  [seeking]" or "")
+	end
+	if self.finished and not self.export then
+		local r = self.header.result or {}
+		local g = self.state
+		if self.desync == 0 and g.misses == r.misses and g.barelies == r.barelies then
+			status = status .. "  - matches the original"
+		else
+			status = status .. string.format("  - DESYNC: %s misses / %s barelies, original %s / %s",
+				tostring(g.misses), tostring(g.barelies), tostring(r.misses), tostring(r.barelies))
+		end
+	end
+	love.graphics.print(status, x, y - 40)
+	love.graphics.print(R.message or
+		"space pause  left/right seek 5s (shift 1s)  ,/. frame  [/] speed  F7 export  H hide  esc exit",
+		x, y - 22)
+	love.graphics.pop()
+end
+
+function Player:keypressed(key)
+	if self.export then
+		if key == "escape" then
+			self:stopExport()
+			self.paused = true
+			R.message = "export cancelled"
+		end
+		return true
+	end
+	local shift = love.keyboard.isDown("lshift", "rshift")
+	if key == "escape" then
+		self:requestExit()
+	elseif key == "space" then
+		self:setPaused(not self.paused)
+	elseif key == "left" then
+		self:seek(self.pos - (shift and 1 or 5))
+	elseif key == "right" then
+		self:seek(self.pos + (shift and 1 or 5))
+	elseif key == "." then
+		self:setPaused(true)
+		local f = self.frames[self.idx]
+		if f then
+			self:seek(f.t)
+		end
+	elseif key == "," then
+		self:setPaused(true)
+		local f = self.frames[self.idx - 2]
+		self:seek(f and f.t or 0)
+	elseif key == "[" then
+		self.speed = math.max(1 / 8, self.speed / 2)
+	elseif key == "]" then
+		self.speed = math.min(8, self.speed * 2)
+	elseif key == "h" then
+		self.showOverlay = not self.showOverlay
+	elseif key == "f7" then
+		R.message = nil
+		self:startExport()
+	else
+		return false
+	end
+	return true
+end
+
+-- --- love callbacks ----------------------------------------------------------
+
+local baseLoveUpdate = love.update
+function love.update(d)
+	if R.queue then
+		local q = R.queue
+		R.queue = nil
+		q()
+	end
+	if rec then
+		rec.pendingReal = rec.pendingReal + d
+	end
+
+	baseLoveUpdate(d)
+
+	if rec and cs ~= rec.state then
+		if rec.started and rec.state.results and not rec.broken then
+			saveRecording(rec)
+		end
+		rec = nil
+	end
+	local p = R.player
+	if p and cs ~= p.state and R.player == p then
+		p:cleanup()
+		R.message = nil
+	end
+end
+
+local baseLoveDraw = love.draw
+function love.draw()
+	baseLoveDraw()
+	local p = R.player
+	if p and cs == p.state then
+		if p.export and p.export.capturePending then
+			p:capture()
+		end
+		p:drawOverlay()
+	end
+end
+
+local baseKeypressed = love.keypressed
+function love.keypressed(key, ...)
+	local p = R.player
+	if p and cs == p.state then
+		if p:keypressed(key) then
+			return
+		end
+	elseif key == "f6" and cs.name == "Results" and R.lastSaved then
+		local path = R.lastSaved
+		R.queue = function()
+			R.watchFile(path)
+		end
+		return
+	end
+	return baseKeypressed(key, ...)
+end
+
+local baseMousepressed = love.mousepressed
+function love.mousepressed(x, y, button, ...)
+	local p = R.player
+	if p and cs == p.state and button == 1 and not p.export then
+		local bx, by, bw, bh = barRect()
+		if x >= bx and x <= bx + bw and y >= by - 6 and y <= by + bh + 6 then
+			p.dragging = true
+			return
+		end
+	end
+	return baseMousepressed(x, y, button, ...)
+end
+
+local baseMousereleased = love.mousereleased
+function love.mousereleased(x, y, button, ...)
+	local p = R.player
+	if p and p.dragging and button == 1 then
+		p.dragging = false
+		local bx, _, bw = barRect()
+		p:seek(math.max(0, math.min(1, (x - bx) / bw)) * p.total)
+		return
+	end
+	return baseMousereleased(x, y, button, ...)
+end
+
+local baseFiledropped = love.filedropped
+function love.filedropped(file, ...)
+	local name = file:getFilename()
+	if name:match("%.bbreplay$") then
+		if not R.player and cs.name ~= "Game" and cs.name ~= "Editor" then
+			file:open("r")
+			local data = file:read()
+			file:close()
+			R.queue = function()
+				R.watch(data, name)
+			end
+		end
+		return
+	end
+	return baseFiledropped(file, ...)
+end

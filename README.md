@@ -36,10 +36,46 @@ They show up individually in the in-game Mods menu and can be toggled there.
 | `play-history` | Writes one JSON file per finished play into `savedata/vacu-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
 | `ingame-fps` | Appends an FPS readout to the in-game accuracy/miss counter. |
 | `json-error-paths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
+| `replay` | Records the input of every finished play into `savedata/vacu-replays/`, then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback exports PNG frames at a configurable framerate and scale. See below. |
 
 `crank-window` is the only one that's more than a nudge — it needs SDL FFI to
 move the window, and it rewrites how `lib/mouse.lua` turns a pointer position
 into game coordinates. The rest are a handful of lines each.
+
+## `replay`
+
+A replay is one entry per Game state update from the moment the level starts:
+the `dt` it was given, the real time since the previous entry, the beat read off
+the song, the tap input, and Cranky's final angle. Recording the angle rather
+than the mouse covers every input mode (mouse, circle snap, controller, crank)
+and includes the per-frame angle cap. Replay feeds those back through the same
+update calls, with the RNG seeded the same way, so judgements match the
+original play; the overlay says so (or shows `DESYNC`) when playback reaches
+the end. Pauses are recorded and replayed too. The judgement-relevant settings
+(accessibility, input offset, costume, ...) are stored and swapped in while
+the replay runs. Delta-encoded and zlib'd, a play costs about 8 bytes per
+frame, so ~30KB for two minutes at 30fps.
+
+Controls while watching: space pause, left/right seek 5s (shift: 1s), `,`/`.`
+step one recorded frame, `[`/`]` halve/double speed, F7 export, H hide the
+overlay, Esc back to where the play came from. Click or drag the bar to seek.
+Seeking backwards restarts the level and fast-forwards silently, so it takes a
+moment on long charts.
+
+Export writes `NNNNNN.png` into `savedata/vacu-replays/<replay>-<fps>fps/`,
+captured from the game's own 600x360 canvas (before it is scaled to the
+window) and scaled up by the configured integer factor, without the overlay or
+cursor. Frame *n* shows the state at `n/fps` seconds after the level started.
+By default that is the last recorded frame at or before that time, so
+exporting above the framerate the play was recorded at repeats frames. The
+"interpolate" option instead adds simulation steps at the in-between times,
+with the beat and angle interpolated. Those steps are judged like any other,
+so the result drifts from the original (a bot play with jittery aim went from
+79 misses / 9 barelies to 76 / 15); the overlay will say `DESYNC`. Audio isn't exported, but the
+export directory gets an `ffmpeg.txt` with a command that muxes the frames with
+the level's song, offset to where it started playing (and sped up for rate
+mods). A play that was paused partway will drift after the pause, since
+unpausing rewinds the song.
 
 ## How these are built
 
