@@ -17,7 +17,7 @@
   {
     packages.${system} = {
       default = self.packages.${system}.beatblock;
-      beatblock = dissection.beatblock.modded.override { inherit mods; };
+      beatblock = dissection.beatblock.modded.override { bbpMods = mods; };
     };
   };
 }
