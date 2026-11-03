@@ -23,6 +23,20 @@ cp -r crank-window esc-selects-exit ~/.local/share/beatblock/Mods/
 
 They show up individually in the in-game Mods menu and can be toggled there.
 
+### With nix
+
+```sh
+nix run git+https://git.uninsane.org/shelvacu/beatblock-mods            # all mods
+nix run git+https://git.uninsane.org/shelvacu/beatblock-mods -- --mods replay,crank-window
+nix run git+https://git.uninsane.org/shelvacu/beatblock-mods -- --list-mods
+```
+
+This runs the game from `beatblock-dissection` with lovely and a patched
+Beatblock Plus, which loads mods from
+`$XDG_STATE_HOME/beatblock-modded/Mods` (or `$BBP_MODS_DIR`) instead of the
+save dir's `Mods`. Mods are re-copied on every launch; their `config.json` and
+enabled state are kept. Other arguments go to the dissection's runner.
+
 ## The mods
 
 | Mod | What it does |

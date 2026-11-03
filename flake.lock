@@ -1,0 +1,115 @@
+{
+  "nodes": {
+    "beatblock-dissection": {
+      "inputs": {
+        "depotdownloader-src": "depotdownloader-src",
+        "nixpkgs": "nixpkgs",
+        "nixpkgs-lib": "nixpkgs-lib",
+        "nixpkgs-oldlibc": "nixpkgs-oldlibc",
+        "rust-overlay": "rust-overlay"
+      },
+      "locked": {
+        "lastModified": 1793735632,
+        "narHash": "sha256-XqAlKx9SXS5yCicmWEYyR/BlhUDaXYcE6UjI6jHECto=",
+        "ref": "refs/heads/master",
+        "rev": "ed8f580e0ef58712abeb55a5e1b271e51b589afb",
+        "revCount": 257,
+        "type": "git",
+        "url": "https://git.uninsane.org/shelvacu/beatblock-dissection"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.uninsane.org/shelvacu/beatblock-dissection"
+      }
+    },
+    "depotdownloader-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1776477433,
+        "narHash": "sha256-58JjL1PPprWlORiQedld3JYmxL8wOEbWjKSIqSlEnuI=",
+        "ref": "vacu-fork",
+        "rev": "dde2b139f913ca8427cdd85b07cba739036a14c6",
+        "revCount": 594,
+        "type": "git",
+        "url": "https://git.uninsane.org/shelvacu/depotdownloader.git"
+      },
+      "original": {
+        "ref": "vacu-fork",
+        "type": "git",
+        "url": "https://git.uninsane.org/shelvacu/depotdownloader.git"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1783089885,
+        "narHash": "sha256-gim0irC9CVFaWU+gVu5C9erQtDecF9j3eCEUU6A9ArE=",
+        "rev": "04b4e759e84353279524e23661cd1622f76df6ed",
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixos/unstable-small/nixos-26.11pre1027151.04b4e759e843/nixexprs.tar.xz"
+      },
+      "original": {
+        "id": "nixpkgs",
+        "ref": "nixos-unstable-small",
+        "type": "indirect"
+      }
+    },
+    "nixpkgs-lib": {
+      "locked": {
+        "lastModified": 1782614948,
+        "narHash": "sha256-ePjCwr1sNm9NYUqywL7QfK3JnlS015msC+eBu2zKlp8=",
+        "owner": "nix-community",
+        "repo": "nixpkgs.lib",
+        "rev": "db3f255737b94216eb71cce308e2912cf6bc2d7c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "nixpkgs.lib",
+        "type": "github"
+      }
+    },
+    "nixpkgs-oldlibc": {
+      "locked": {
+        "lastModified": 1720535198,
+        "narHash": "sha256-zwVvxrdIzralnSbcpghA92tWu2DV2lwv89xZc8MTrbg=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "205fd4226592cc83fd4c0885a3e4c9c400efabb5",
+        "type": "github"
+      },
+      "original": {
+        "id": "nixpkgs",
+        "ref": "nixos-23.11",
+        "type": "indirect"
+      }
+    },
+    "root": {
+      "inputs": {
+        "beatblock-dissection": "beatblock-dissection"
+      }
+    },
+    "rust-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "beatblock-dissection",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1791101754,
+        "narHash": "sha256-y/GF+9B0t0TZ0nQiSRMqDXpr76yT7sdDbS/3GNLhzkE=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "dbc715a4b7c0ace63b9769a032d1dd34cd89e5bd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
