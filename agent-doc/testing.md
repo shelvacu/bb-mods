@@ -1,0 +1,38 @@
+# Headless testing
+
+`test-rig/run.sh <workdir> <mod dirs...>` builds the game and tools from
+`~/dev/beatblock-dissection` (override with `DISS=`), clones BBP, installs the
+given mods plus `test-rig/bot` into a scratch save dir, and runs under Xvfb.
+`test-rig/kill.sh` stops a stuck run. A full replay test of Code Remix
+(play, watch with seeks, 30fps export) takes ~10 minutes.
+
+```sh
+agent-doc/test-rig/run.sh /tmp/.../rig replay > rig.log 2>&1
+grep -a '\[BOT\]' rig.log
+```
+
+The bot (`aaa-bot`, loads first) starts a level directly after 120 frames,
+aims at the next block with noise, clicks via `xdotool` at 80% of taps, then
+drives the `replay` player (F6, seeks, F7 export, Esc) and prints judgement
+totals. It's written for `replay`; adapt the phases for other mods.
+Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`,
+`NOBOT=1`, `BOT_ALLSHADERS=0`.
+
+## Why it looks like this
+
+- The VM has no `/run/opengl-driver`; mesa+libglvnd from the dissection
+  nixpkgs are wired in by env vars. Use the dissection's nixpkgs for
+  everything: the system registry's glibc doesn't match love's.
+- love links glibc 2.42 but openal drags in an alsa-lib needing 2.43, hence
+  alsa-lib on `LD_LIBRARY_PATH`.
+- Preload lovely **only** into love. In bash/Xvfb/gdb's shell it panics
+  ("failed to initiate panic"). gdb needs `set startup-with-shell off`.
+- The game's shaders fail mesa's strict GLSL, and llvmpipe segfaults compiling
+  one of them. softpipe works but runs at ~2fps. `bot/lovely/shaders.toml`
+  swaps every shader for a passthrough (`BOT_ALLSHADERS=1`, the default), so
+  llvmpipe runs at ~30fps. Colours and effects are wrong, but gameplay is fine.
+  **Rendering is never visually verified by this rig.**
+- `cs:init(path, variant)` needs the full manifest variant table
+  (with `levelFile`), not just a name.
+- `pkill -f <pattern>` kills the tool's own shell if the pattern is in its
+  command line; use `kill.sh`.

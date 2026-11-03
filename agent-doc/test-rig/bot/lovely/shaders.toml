@@ -1,0 +1,28 @@
+[manifest]
+version = "1.0.0"
+priority = 0
+
+[[patches]]
+[patches.pattern]
+target = "main.lua"
+pattern = "function love.load(args)"
+position = "before"
+payload = '''
+do
+	local newShader = love.graphics.newShader
+	love.graphics.newShader = function(...)
+		local ok, s = false, "forced"
+		if not os.getenv("BOT_ALLSHADERS") then ok, s = pcall(newShader, ...) end
+		if ok then return s end
+		if s ~= "forced" then print("[BOT] shader fallback: " .. tostring(s):sub(1, 80)) end
+		return newShader("vec4 effect(vec4 c, Image t, vec2 uv, vec2 fc) { return c * Texel(t, uv); }")
+	end
+	local mt = getmetatable(newShader("vec4 effect(vec4 c, Image t, vec2 uv, vec2 fc) { return c * Texel(t, uv); }"))
+	local idx = mt.__index
+	local send = idx.send
+	idx.send = function(...) pcall(send, ...) end
+	if idx.sendColor then local sc = idx.sendColor; idx.sendColor = function(...) pcall(sc, ...) end end
+end
+'''
+match_indent = true
+times = 1

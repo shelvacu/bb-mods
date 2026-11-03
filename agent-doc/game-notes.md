@@ -1,0 +1,32 @@
+# Game internals
+
+Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissection`.
+
+## BBP / lovely
+
+- A mod's `main.lua` runs late in `love.load`, in an env whose global writes
+  go to `_G`.
+- `lovely/*.toml` pattern patches match with leading whitespace ignored. Use
+  `times = 1` so a moved anchor fails loudly instead of silently.
+- `mod.json` `config` holds settings; `config.lua` edits them with BBP's imgui
+  helpers. Read them at runtime via `bbp.loader.mods[id].config`.
+
+## Main loop
+
+- `love.update` calls `cs:update(dt)` with `dt = min(d*60, 6)`, so `dt` is
+  in 60ths of a second.
+- `Gamestate:update` runs maininput and mouse update, then `updateFunc`, flux,
+  then `em.update`.
+- `GameManager:update` sets `cs.cBeat` from lovebpm `cs.source:getBeat()`.
+- `Player:update` turns input into `self.angle` and applies the per-frame
+  angle cap. It also handles the unpause "time travel" rewind.
+- `GameManager:getTapInputs` is the only path for tap input.
+- Pause and resume go through `maininput:pressed("pause")`/`("back")`.
+  `resume()` calls `resetLevel()` then `gm:update(0)`.
+- `goToResults` clears entities and loads Results.
+- `bs.load(name)` re-executes the state chunk, so each load is a fresh
+  instance. Overriding methods on that instance is safe.
+
+## Misc
+
+- The game's `json.encode` emits newlines; don't assume one-line JSON.

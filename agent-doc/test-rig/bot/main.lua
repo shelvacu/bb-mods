@@ -1,0 +1,103 @@
+local function L(...)
+	local t = {}
+	for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
+	print("[BOT] " .. table.concat(t, " "))
+	io.stdout:flush()
+end
+local LEVEL = os.getenv("BOT_LEVEL") or "levels/Finished levels/coderemix/"
+local VARIANT = os.getenv("BOT_VARIANT") or "easy"
+local phase, frame, phaseFrame = "boot", 0, 0
+local function setPhase(p) phase = p; phaseFrame = 0; L("phase", p) end
+local lastClick = 0
+local rng = love.math.newRandomGenerator(1234)
+
+local function aim()
+	local best
+	for _, v in ipairs(entities) do
+		if v.hb and v.endAngle and v.hb >= cs.cBeat - 0.1 and (not best or v.hb < best.hb) then best = v end
+	end
+	local a = best and (best.endAngle + (cs.objectRotation or 0)) or (cs.cBeat * 40)
+	a = a + (rng:random() - 0.5) * 50
+	local gx = project.res.cx + 80 * math.sin(math.rad(a))
+	local gy = project.res.cy - 80 * math.cos(math.rad(a))
+	love.mouse.setPosition(shuv.xoffset + gx * shuv.scale, shuv.yoffset + gy * shuv.scale)
+	for _, t in ipairs(cs.taps or {}) do
+		if not t.hit and math.abs(t.beat - cs.cBeat) < 0.08 and love.timer.getTime() - lastClick > 0.12 then
+			lastClick = love.timer.getTime()
+			if rng:random() < 0.8 then os.execute("xdotool click 1 &") end
+			break
+		end
+	end
+end
+
+local function result(tag)
+	local p = VacuReplay.player
+	local g = p.state
+	local r = p.header.result
+	L(tag, "replay misses", g.misses, "barelies", g.barelies, "hits", g.hits, "maxCombo", g.maxCombo,
+		"| orig", r.misses, r.barelies, r.hits, r.maxCombo, "| desync", p.desync, "pos", p.pos, "total", p.total)
+end
+
+
+local base = love.update
+function love.update(d)
+	frame = frame + 1
+	phaseFrame = phaseFrame + 1
+	base(d)
+	local R = VacuReplay
+	local p = R.player
+	if phase == "boot" and frame > 120 then
+		cLevel = LEVEL
+		returnData = { state = "Menu", vars = {} }
+		if cs.leave then cs:leave() end
+		if cs.menuMusicManager then cs.menuMusicManager:stop() end
+		cs = bs.load("Game")
+		local variant
+		for _, v in ipairs(dpf.loadJson(LEVEL .. "manifest.json").variants) do
+			if v.name == VARIANT then variant = v end
+		end
+		cs:init(LEVEL, variant)
+		setPhase("play")
+	elseif phase == "play" then
+		if cs.name == "Game" and not cs.startPending then aim() end
+		if phaseFrame % 600 == 0 and cs.name == "Game" then L("playing beat", cs.cBeat, "misses", cs.misses, "hits", cs.hits) end
+		if cs.name == "Results" then
+			L("results; saved", R.lastSaved, love.filesystem.getInfo(R.lastSaved or "x") and love.filesystem.getInfo(R.lastSaved).size)
+			setPhase("toWatch")
+		end
+	elseif phase == "toWatch" and phaseFrame > 60 then
+		love.keypressed("f6")
+		setPhase("watch")
+	elseif phase == "watch" and p and p.started then
+		if phaseFrame == 300 then
+			L("realtime pos", p.pos, "clock", p.clock, "beat", cs.cBeat, "src", cs.source and cs.source:getBeat())
+			p:seek(40)
+		elseif phaseFrame > 300 and not p.seekTarget and not p.sought40 then
+			p.sought40 = true
+			L("ff to 40 done pos", p.pos, "beat", cs.cBeat)
+			p:seek(10)
+		elseif p.sought40 and not p.seekTarget and not p.sought10 and p.started then
+			p.sought10 = true
+			L("back to 10 done pos", p.pos, "beat", cs.cBeat)
+			p:seek(p.total)
+		elseif p.sought10 and p.finished and not p.seekTarget then
+			result("watch-end")
+			bbp.loader.mods["replay"].config.exportFps = tonumber(os.getenv("BOT_FPS") or "30")
+			bbp.loader.mods["replay"].config.exportScale = 1
+			bbp.loader.mods["replay"].config.exportInterpolate = os.getenv("BOT_INTERP") == "1"
+			love.keypressed("f7")
+			setPhase("export")
+		end
+	elseif phase == "export" and p then
+		if phaseFrame % 300 == 0 then L("export frame", p.export and p.export.sent, "pos", p.pos) end
+		if not p.export then
+			L("export done:", R.message)
+			result("export-end")
+			love.keypressed("escape")
+			setPhase("exit")
+		end
+	elseif phase == "exit" and phaseFrame > 30 then
+		L("after exit state", cs.name, "player", tostring(R.player))
+		love.event.quit()
+	end
+end
