@@ -12,13 +12,13 @@ dump_lua = true
 [patches.pattern]
 target = "obj/Player.lua"
 pattern = '''
-local tempPaddleDistance = self.paddleDistance
+local tempPaddleDistance = p.paddleDistance
 
 if i <= 1 then
 '''
 position = "at"
 payload = '''
-local tempPaddleDistance = self.paddleDistance
+local tempPaddleDistance = p.paddleDistance
 
 local drawStick
 if costume.vacuDrawStick == nil then

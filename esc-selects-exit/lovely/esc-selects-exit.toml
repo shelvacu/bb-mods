@@ -4,32 +4,20 @@ dump_lua = true
 
 # Jump the selection to the entry marked by RadialList:setExit() when the
 # `back` input is pressed. Note that this is the literal "back" input (escape),
-# not self.control.back, which is the rotate-backwards control that the two
-# blocks above this insertion point handle.
-#
-# Anchored on the whole self.control.fwd block because `moved = true` on its own
-# appears several times in RadialList:update.
+# not self.control.back, which is the rotate-backwards control handled by the
+# keyboard if/elseif chain just above this insertion point.
 [[patches]]
 [patches.pattern]
 target = "obj/RadialList.lua"
-pattern = '''
-if maininput:pressed(self.control.fwd) then
-self.selection = self.selection + 1
-
-if self.options[self.submenu][self.selection] and self.options[self.submenu][self.selection].blocked then
-self.selection = self.selection + 1
-end
-
-moved = true
-end
-'''
-position = "after"
+pattern = "local clickedOnItem = false"
+position = "before"
 payload = '''
 if maininput:pressed("back") and self.exitIndex ~= nil and self.submenu == "main" then
 	self.selection = self.exitIndex
 
 	moved = true
 end
+
 '''
 match_indent = true
 times = 1
