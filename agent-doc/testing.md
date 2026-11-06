@@ -15,7 +15,7 @@ The bot (`aaa-bot`, loads first) starts a level directly after 120 frames,
 aims at the next block with noise, clicks via `xdotool` at 80% of taps, then
 drives the `replay` player (F6, seeks, F7 export, Esc) and prints judgement
 totals. It's written for `replay`; adapt the phases for other mods.
-Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`,
+Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EXACT=1`, `BOT_SCALE`,
 `NOBOT=1`, `BOT_ALLSHADERS=0`.
 
 ## Why it looks like this

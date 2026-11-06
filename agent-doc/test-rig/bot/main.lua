@@ -69,6 +69,16 @@ function love.update(d)
 		love.keypressed("f6")
 		setPhase("watch")
 	elseif phase == "watch" and p and p.started then
+		if not p.loggedFrames then
+			p.loggedFrames = true
+			local x0, x1, y0, y1 = math.huge, -math.huge, math.huge, -math.huge
+			for _, f in ipairs(p.frames) do
+				if f.mx then
+					x0, x1, y0, y1 = math.min(x0, f.mx), math.max(x1, f.mx), math.min(y0, f.my), math.max(y1, f.my)
+				end
+			end
+			L("frames", #p.frames, "cursor x", x0, x1, "y", y0, y1)
+		end
 		if phaseFrame == 300 then
 			L("realtime pos", p.pos, "clock", p.clock, "beat", cs.cBeat, "src", cs.source and cs.source:getBeat())
 			p:seek(40)
@@ -83,8 +93,9 @@ function love.update(d)
 		elseif p.sought10 and p.finished and not p.seekTarget then
 			result("watch-end")
 			bbp.loader.mods["replay"].config.exportFps = tonumber(os.getenv("BOT_FPS") or "30")
-			bbp.loader.mods["replay"].config.exportScale = 1
+			bbp.loader.mods["replay"].config.exportScale = tonumber(os.getenv("BOT_SCALE") or "1")
 			bbp.loader.mods["replay"].config.exportInterpolate = os.getenv("BOT_INTERP") == "1"
+			bbp.loader.mods["replay"].config.exportExact = os.getenv("BOT_EXACT") == "1"
 			love.keypressed("f7")
 			setPhase("export")
 		end

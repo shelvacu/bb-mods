@@ -12,9 +12,12 @@ local R = VacuReplay
 local cfg = mod.config
 
 local DIR = "savedata/vacu-replays"
-local MAGIC = "VACUREPLAY1\n"
+local MAGIC = "VACUREPLAY2\n"
+-- v1 has no cursor positions
+local MAGIC_V1 = "VACUREPLAY1\n"
 local BEAT_Q = 1e6
 local ANGLE_Q = 1024
+local MOUSE_Q = 16
 local US = 1e6
 
 local rec = nil
@@ -44,7 +47,7 @@ end
 
 local function encodeFrames(frames)
 	local buf = {}
-	local pdt, pb1, pb2, pa = 0, 0, 0, 0
+	local pdt, pb1, pb2, pa, pmx, pmy = 0, 0, 0, 0, 0, 0
 	for _, f in ipairs(frames) do
 		putU(buf, #f.beats + #f.taps * 8 + #f.angles * 64
 			+ (f.pause and 512 or 0) + (f.resume and 1024 or 0) + (f.extPause and 2048 or 0))
@@ -62,11 +65,14 @@ local function encodeFrames(frames)
 			putS(buf, a - pa)
 			pa = a
 		end
+		putS(buf, f.mxq - pmx)
+		putS(buf, f.myq - pmy)
+		pmx, pmy = f.mxq, f.myq
 	end
 	return table.concat(buf)
 end
 
-local function decodeFrames(s, count)
+local function decodeFrames(s, count, hasMouse)
 	local pos = 1
 	local function u()
 		local n, mul = 0, 1
@@ -92,7 +98,7 @@ local function decodeFrames(s, count)
 	end
 
 	local frames = {}
-	local pdt, pb1, pb2, pa = 0, 0, 0, 0
+	local pdt, pb1, pb2, pa, mx, my = 0, 0, 0, 0, 0, 0
 	local t = 0
 	for i = 1, count do
 		local flags = u()
@@ -120,6 +126,10 @@ local function decodeFrames(s, count)
 			pa = pa + sv()
 			f.angles[#f.angles + 1] = pa / ANGLE_Q
 		end
+		if hasMouse then
+			mx, my = mx + sv(), my + sv()
+			f.mx, f.my = mx / MOUSE_Q, my / MOUSE_Q
+		end
 		frames[i] = f
 	end
 	return frames
@@ -145,7 +155,8 @@ local function plain(v, depth)
 end
 
 local function parseReplay(data)
-	if data:sub(1, #MAGIC) ~= MAGIC then
+	local magic = data:sub(1, #MAGIC)
+	if magic ~= MAGIC and magic ~= MAGIC_V1 then
 		return nil, "not a replay file"
 	end
 	-- the game's json.encode puts newlines in, so the header is length-prefixed
@@ -160,7 +171,7 @@ local function parseReplay(data)
 		return nil, "bad replay header: " .. tostring(header)
 	end
 	local ok2, frames = pcall(function()
-		return decodeFrames(love.data.decompress("string", "zlib", data:sub(headerEnd + 1)), header.frames)
+		return decodeFrames(love.data.decompress("string", "zlib", data:sub(headerEnd + 1)), header.frames, magic == MAGIC)
 	end)
 	if not ok2 then
 		return nil, "bad replay data: " .. tostring(frames)
@@ -257,7 +268,7 @@ local function saveRecording(r)
 	end
 	local metadata = g.level and g.level.metadata or {}
 	local header = {
-		version = 1,
+		version = 2,
 		level = r.level,
 		cLevel = r.cLevel,
 		variant = plain(r.variant, 0),
@@ -316,6 +327,8 @@ local function recordUpdate(self, dt)
 	rec.endPaused = self.paused
 	f.dtq = round(dt * US / 60)
 	f.rq = round(rec.pendingReal * US)
+	f.mxq = round((mouse.rx or 0) * MOUSE_Q)
+	f.myq = round((mouse.ry or 0) * MOUSE_Q)
 	rec.pendingReal = 0
 	if #f.beats > 7 or #f.taps > 7 or #f.angles > 7 then
 		rec.broken = true
@@ -360,6 +373,7 @@ function Player:spawn()
 	self.reachedResults = false
 	self.desync = 0
 	self.lastBeat, self.lastAngle, self.lastRealT, self.consumed = nil, nil, 0, 0
+	self.lastMouse, self.cursor = nil, nil
 
 	g.goToResults = function(st)
 		st.results = true
@@ -490,6 +504,17 @@ function Player:step(f, synthetic)
 		self.allowPause = false
 	end
 
+	-- set again afterwards because circle snap writes mouse.rx/ry in Player:update
+	local function injectMouse()
+		if f.mx then
+			mouse.rx, mouse.ry = f.mx, f.my
+		end
+	end
+	if f.mx then
+		self.cursor = { f.mx, f.my }
+	end
+	injectMouse()
+
 	local savedDt = dt
 	dt = f.dt
 	maininput.pressed = stepInput(f)
@@ -501,6 +526,7 @@ function Player:step(f, synthetic)
 	maininput.pressed, maininput.released, maininput.down = nil, nil, nil
 	dt = savedDt
 	self.cur = nil
+	injectMouse()
 	if not ok then
 		error(err, 0)
 	end
@@ -513,6 +539,7 @@ function Player:step(f, synthetic)
 		end
 		self.lastBeat = f.beats[#f.beats] or self.lastBeat
 		self.lastAngle = f.angles[#f.angles] or self.lastAngle
+		self.lastMouse = f.mx and { f.mx, f.my } or self.lastMouse
 		self.lastRealT = f.t
 		self.consumed = 0
 	end
@@ -538,19 +565,28 @@ function Player:interpolatedStep(t)
 	for i = 1, #f.taps do
 		taps[i] = 0
 	end
+	local mx, my
+	if f.mx and self.lastMouse then
+		mx = self.lastMouse[1] + (f.mx - self.lastMouse[1]) * a
+		my = self.lastMouse[2] + (f.my - self.lastMouse[2]) * a
+	end
 	self:step({
 		t = t,
 		dt = stepDt,
 		beats = { self.lastBeat + (f.beats[1] - self.lastBeat) * a },
 		angles = { self.lastAngle + da * a },
 		taps = taps,
+		mx = mx,
+		my = my,
 	}, true)
 	self.consumed = self.consumed + stepDt
 end
 
-function Player:advanceTo(t, budget)
+function Player:advanceTo(t, budget, limit)
 	local deadline = budget and love.timer.getTime() + budget
-	while self.idx <= #self.frames and self.frames[self.idx].t <= t do
+	local steps = 0
+	while self.idx <= #self.frames and self.frames[self.idx].t <= t and steps ~= limit do
+		steps = steps + 1
 		local f = self.frames[self.idx]
 		if self.consumed > 0 then
 			f = setmetatable({ dt = f.dt - self.consumed }, { __index = f })
@@ -741,11 +777,14 @@ end
 function Player:startExport()
 	local fps = math.max(1, math.floor(cfg.exportFps or 60))
 	local scale = math.max(1, math.floor(cfg.exportScale or 3))
-	local dir = DIR .. "/" .. self.name .. "-" .. fps .. "fps"
+	local exact = cfg.exportExact and true or false
+	local dir = DIR .. "/" .. self.name .. "-" .. (exact and "exact" or fps .. "fps")
 	love.filesystem.createDirectory(dir)
 
 	local ex = {
 		fps = fps,
+		exact = exact,
+		times = {},
 		scale = scale,
 		dir = dir,
 		n = 0,
@@ -754,7 +793,8 @@ function Player:startExport()
 		jobs = love.thread.newChannel(),
 		done = love.thread.newChannel(),
 		workers = {},
-		canvas = love.graphics.newCanvas(project.res.x * scale, project.res.y * scale),
+		-- native resolution; ffmpeg.txt does the upscale
+		canvas = love.graphics.newCanvas(shuv.canvasShaded:getDimensions()),
 	}
 	local code = love.filesystem.newFileData(WORKER, "vacu-replay-png.lua")
 	for i = 1, math.max(1, math.floor(cfg.exportThreads or 4)) do
@@ -813,12 +853,26 @@ function Player:exportUpdate()
 		return
 	end
 
-	if (ex.n - 1) / ex.fps >= self.total then
-		ex.ending = true
-		return
+	local t
+	if ex.exact then
+		-- frame 0 is the level start, then one per recorded frame
+		if ex.n > 0 then
+			if self.idx > #self.frames then
+				ex.ending = true
+				return
+			end
+			self:advanceTo(self.frames[self.idx].t, nil, 1)
+		end
+		t = self.pos
+	else
+		if (ex.n - 1) / ex.fps >= self.total then
+			ex.ending = true
+			return
+		end
+		t = ex.n / ex.fps
+		self:advanceTo(t)
 	end
-	local t = ex.n / ex.fps
-	self:advanceTo(t)
+	ex.times[ex.n + 1] = t
 	local src = cs.source
 	if not ex.songStart and src and src.source and cs.preloadSoundData then
 		ex.songStart = self.pos - src:getTime() / (cs.rateMod or 1)
@@ -826,7 +880,7 @@ function Player:exportUpdate()
 		ex.songFile = (love.filesystem.getRealDirectory(path) or "?") .. "/" .. path
 		ex.sampleRate = cs.soundData and cs.soundData:getSampleRate() or 44100
 	end
-	if cfg.exportInterpolate then
+	if cfg.exportInterpolate and not ex.exact then
 		self:interpolatedStep(t)
 	end
 	self.clock = t
@@ -834,10 +888,27 @@ function Player:exportUpdate()
 	ex.n = ex.n + 1
 end
 
+-- ffmpeg's concat demuxer ignores the last entry's duration unless the file is
+-- listed again after it. Each PNG is opened by the image2 demuxer, which rounds
+-- timestamps to its framerate (25 by default), hence `option framerate`.
+function Player:writeFrameList()
+	local ex = self.export
+	local lines = { "ffconcat version 1.0" }
+	for i = 1, ex.sent do
+		local d = (ex.times[i + 1] or ex.times[i] + 1 / 60) - ex.times[i]
+		lines[#lines + 1] = string.format("file '%06d.png'\noption framerate 1000\nduration %.6f", i - 1, d)
+	end
+	lines[#lines + 1] = string.format("file '%06d.png'\noption framerate 1000\n", ex.sent - 1)
+	love.filesystem.write(ex.dir .. "/frames.txt", table.concat(lines, "\n"))
+end
+
 -- The video starts at level start, the song somewhere after that. Pausing
 -- mid-play restarts the song, which this doesn't account for.
 function Player:writeMuxHint()
 	local ex = self.export
+	if ex.exact then
+		self:writeFrameList()
+	end
 	if not ex.songStart then
 		return
 	end
@@ -849,11 +920,13 @@ function Player:writeMuxHint()
 	if rate ~= 1 then
 		filters[#filters + 1] = string.format("asetrate=%d,aresample=%d", round(ex.sampleRate * rate), ex.sampleRate)
 	end
-	local cmd = string.format("ffmpeg -framerate %d -i '%%06d.png' %s-i '%s' %s-c:v libx264 -pix_fmt yuv420p -shortest out.mp4\n",
-		ex.fps,
+	local cmd = string.format("ffmpeg %s %s-i '%s' %s%s%s-c:v libx264 -pix_fmt yuv420p -shortest out.mp4\n",
+		ex.exact and "-f concat -safe 0 -i frames.txt" or string.format("-framerate %d -i '%%06d.png'", ex.fps),
 		ex.songStart < 0 and string.format("-ss %.3f ", -ex.songStart) or "",
 		ex.songFile,
-		#filters > 0 and ("-af '" .. table.concat(filters, ",") .. "' ") or "")
+		#filters > 0 and ("-af '" .. table.concat(filters, ",") .. "' ") or "",
+		ex.exact and "-fps_mode vfr " or "",
+		ex.scale > 1 and string.format("-vf scale=iw*%d:ih*%d:flags=neighbor ", ex.scale, ex.scale) or "")
 	love.filesystem.write(ex.dir .. "/ffmpeg.txt", cmd)
 end
 
@@ -881,11 +954,23 @@ function Player:capture()
 		love.graphics.setShader(shaders.chromaticAberration)
 	end
 	love.graphics.draw(src, 0, 0, 0, w / sw, h / sh)
+	love.graphics.setShader()
+	self:drawCursor(0, 0, w / project.res.x)
 	love.graphics.pop()
 
 	local path = string.format("%s/%06d.png", ex.dir, ex.sent)
 	ex.jobs:push({ path, readback(ex.canvas) })
 	ex.sent = ex.sent + 1
+end
+
+-- `x`, `y` is where the game's 0,0 lands, `k` the scale from game pixels.
+function Player:drawCursor(x, y, k)
+	local c = self.cursor
+	if not (cfg.showCursor and c and sprites.mouse) then
+		return
+	end
+	love.graphics.setColor(1, 1, 1, 1)
+	love.graphics.draw(sprites.mouse, x + c[1] * k, y + c[2] * k, 0, k, k, 1, 1)
 end
 
 -- --- overlay & controls ------------------------------------------------------
@@ -932,7 +1017,7 @@ function Player:drawOverlay()
 	local status
 	if self.export then
 		local ex = self.export
-		status = string.format("EXPORTING %d fps  frame %d  %s / %s", ex.fps, ex.sent,
+		status = string.format("EXPORTING %s  frame %d  %s / %s", ex.exact and "exact" or ex.fps .. " fps", ex.sent,
 			fmtTime(self.pos), fmtTime(self.total))
 	else
 		status = string.format("REPLAY  %s / %s  x%g%s%s", fmtTime(shownPos), fmtTime(self.total), self.speed,
@@ -1034,6 +1119,12 @@ function love.draw()
 		if p.export and p.export.capturePending then
 			p:capture()
 		end
+		love.graphics.push("all")
+		love.graphics.origin()
+		love.graphics.setCanvas()
+		love.graphics.setShader()
+		p:drawCursor(shuv.xoffset, shuv.yoffset, shuv.scale / shuv.internal_scale)
+		love.graphics.pop()
 		p:drawOverlay()
 	end
 end

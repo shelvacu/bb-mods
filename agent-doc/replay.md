@@ -2,13 +2,13 @@
 
 ## Format
 
-`"VACUREPLAY1\n"`, then the header length as decimal, `"\n"`, the header
+`"VACUREPLAY2\n"` (v1 still loads; it lacks cursor positions), then the header length as decimal, `"\n"`, the header
 JSON (song, variant, rate, seed, settings, result, ...), then a zlib blob of
 frames.
 
 There is one frame per Game-state update after the level starts. Each frame
-holds `dt`, the real time delta (µs), and lists of beats, taps and angles,
-plus pause/resume/extPause flags. Fields are zigzag varints. Beats are ×1e6
+holds `dt`, the real time delta (µs), lists of beats, taps and angles,
+pause/resume/extPause flags, and (v2) `mouse.rx`/`ry` after the update, ×16 deltas. Fields are zigzag varints. Beats are ×1e6
 with a second-order predictor. Angles are ×1024 deltas. The per-frame flags
 varint is
 `#beats + #taps*8 + #angles*64 + pause*512 + resume*1024 + extPause*2048`.
@@ -23,6 +23,10 @@ Changing any of this means bumping the magic.
   - `R.beatHook` (lovely, after `cs.cBeat = cs.source:getBeat()`)
   - `R.angleHook` (lovely, before `self.angleDelta = ...` in Player)
   - a wrapper on `GameManager:getTapInputs`
+- The recorded cursor is written into `mouse.rx`/`ry` before and after each
+  step (circle snap overwrites it inside Player:update). Some level objects
+  follow it, e.g. 3bit's TrumpetGirl. It's drawn with `sprites.mouse` over the
+  live view and into exports (`showCursor`), whatever the cursor mode.
 - `SETTINGS` paths are swapped into savedata for the replay. `sdfunc.save`
   is wrapped so the real values are what gets written.
 - Seeking backwards restarts the level and fast-forwards.
@@ -32,11 +36,18 @@ Changing any of this means bumping the magic.
 
 ## Export
 
-Each output frame draws `shuv.canvasShaded` scaled into an export canvas,
+Each output frame draws `shuv.canvasShaded` 1:1 (600x360; the game never
+calls `shuv.internal_rescale`) into an export canvas,
 adding chromatic aberration if it's active. That is read back with
 `love.graphics.readbackTexture` and PNG-encoded on worker threads.
+`exportExact` captures the level start and then one frame per recorded
+frame, and writes `frames.txt` (ffconcat with each frame's real duration;
+the last file is listed twice, otherwise its duration is ignored). Every
+entry sets `option framerate 1000`, which needs `-safe 0`: without it image2
+rounds each frame's timestamp to 1/25 s.
 `ffmpeg.txt` holds a mux command with `adelay`/`-ss` for the song offset,
-plus `asetrate` for rate mods.
+plus `asetrate` for rate mods, and a nearest-neighbour `scale` filter for
+`exportScale`.
 
 ## Known issues
 

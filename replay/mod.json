@@ -2,10 +2,12 @@
 	"id": "replay",
 	"name": "Replay",
 	"author": "shelvacu",
-	"description": "Records the input of every finished play into savedata/vacu-replays/. Watch and scrub a replay in game (F6 on the results screen, or drop a .bbreplay on the window), or export it as PNG frames at any framerate.",
+	"description": "Records the input of every finished play into savedata/vacu-replays/. Watch and scrub a replay in game (F6 on the results screen, or drop a .bbreplay on the window), or export it as PNG frames at any framerate or exactly as played. Includes the cursor.",
 	"version": "1.0.0",
 	"config": {
 		"record": true,
+		"showCursor": true,
+		"exportExact": false,
 		"exportFps": 60,
 		"exportScale": 3,
 		"exportInterpolate": false,
