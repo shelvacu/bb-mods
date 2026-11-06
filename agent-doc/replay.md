@@ -45,9 +45,17 @@ frame, and writes `frames.txt` (ffconcat with each frame's real duration;
 the last file is listed twice, otherwise its duration is ignored). Every
 entry sets `option framerate 1000`, which needs `-safe 0`: without it image2
 rounds each frame's timestamp to 1/25 s.
-`ffmpeg.txt` holds a mux command with `adelay`/`-ss` for the song offset,
-plus `asetrate` for rate mods, and a nearest-neighbour `scale` filter for
-`exportScale`.
+Sound effects can't be read back from OpenAL, so while exporting `te.play`
+is wrapped to log each sound's time (the step's `f.t`), volume and pitch with
+te's tag levels applied (volume clamped to 1 like `Source:setVolume`).
+`te.playOne` is deduped per step instead of per `love.update`, since the
+original play had one step per update. At the end they're mixed (linear
+resampling for pitch) into `sfx.wav`, 48 kHz stereo float, exactly the video's
+length.
+`ffmpeg.txt` holds a mux command: the song with `adelay`/`-ss` for its
+offset, `asetrate` for rate mods and `volume` at the source's volume when the
+song started, `amix`ed onto `sfx.wav` (`duration=first`, so no `-shortest`),
+plus a nearest-neighbour `scale` filter for `exportScale`.
 
 ## Known issues
 
@@ -56,4 +64,6 @@ plus `asetrate` for rate mods, and a nearest-neighbour `scale` filter for
 - After a pause, the audio offset in `ffmpeg.txt` drifts, because unpausing
   rewinds the song.
 - Marathon plays aren't recorded.
+- Song volume changes mid-level (e.g. Damoclism) aren't in the export, nor is
+  OpenAL's mono panning.
 - Only tested with the passthrough-shader rig ([testing.md](testing.md)).

@@ -521,12 +521,17 @@ function Player:step(f, synthetic)
 	maininput.released = noInput
 	maininput.down = noInput
 	self.allowPause = true
+	self.stepT = f.t
 	local ok, err = pcall(baseUpdate, g, f.dt)
 	self.allowPause = false
 	maininput.pressed, maininput.released, maininput.down = nil, nil, nil
 	dt = savedDt
 	self.cur = nil
 	injectMouse()
+	if self.export then
+		self:flushSounds()
+	end
+	self.stepT = nil
 	if not ok then
 		error(err, 0)
 	end
@@ -719,6 +724,37 @@ function GameManager:getTapInputs()
 	return pressed, released
 end
 
+-- OpenAL output can't be read back, so during an export every sound effect is
+-- logged and mixed into sfx.wav. playOne is deduped per step rather than per
+-- love.update, matching the original play's one step per update.
+local baseTePlay = te.play
+local baseTePlayOne = te.playOne
+
+local function exporting()
+	local p = R.player
+	return p and cs == p.state and p.export and not p.export.ending and p
+end
+
+function te.play(sound, sourceType, tags, volume, pitch, func)
+	if type(sound) == "table" then
+		sound = sound[love.math.random(#sound)]
+	end
+	local p = exporting()
+	if p then
+		p:logSound(sound, tags, volume, pitch)
+	end
+	return baseTePlay(sound, sourceType, tags, volume, pitch, func)
+end
+
+function te.playOne(sound, sourceType, tags, volume, pitch, func)
+	local p = exporting()
+	if p and p.stepT then
+		p.export.pendingOne[sound] = { sourceType, tags, volume, pitch, func }
+		return
+	end
+	return baseTePlayOne(sound, sourceType, tags, volume, pitch, func)
+end
+
 local baseInit = Gamestate.init
 function Gamestate:init(...)
 	if self.name == "Game" then
@@ -793,6 +829,8 @@ function Player:startExport()
 		jobs = love.thread.newChannel(),
 		done = love.thread.newChannel(),
 		workers = {},
+		sounds = {},
+		pendingOne = {},
 		-- native resolution; ffmpeg.txt does the upscale
 		canvas = love.graphics.newCanvas(shuv.canvasShaded:getDimensions()),
 	}
@@ -879,6 +917,7 @@ function Player:exportUpdate()
 		local path = cLevel .. cs.preloadSoundData.path
 		ex.songFile = (love.filesystem.getRealDirectory(path) or "?") .. "/" .. path
 		ex.sampleRate = cs.soundData and cs.soundData:getSampleRate() or 44100
+		ex.songVolume = src.source:getVolume()
 	end
 	if cfg.exportInterpolate and not ex.exact then
 		self:interpolatedStep(t)
@@ -902,29 +941,120 @@ function Player:writeFrameList()
 	love.filesystem.write(ex.dir .. "/frames.txt", table.concat(lines, "\n"))
 end
 
+function Player:logSound(sound, tags, volume, pitch)
+	local ex = self.export
+	ex.sounds[#ex.sounds + 1] = {
+		t = self.stepT or self.pos,
+		sound = sound,
+		-- Source:setVolume clamps to 1
+		volume = math.min(1, (volume or 1) * te.findVolume(tags) * (te.volumeLevels.all or 1)),
+		pitch = (pitch or 1) * te.findPitch(tags) * (te.pitchLevels.all or 1),
+	}
+end
+
+function Player:flushSounds()
+	local pending = self.export.pendingOne
+	self.export.pendingOne = {}
+	for sound, a in pairs(pending) do
+		te.play(sound, a[1], a[2], a[3], a[4], a[5])
+	end
+end
+
+local SFX_RATE = 48000
+
+local function loadSound(sound, cache)
+	if cache[sound] == nil then
+		local ok, sd = pcall(function()
+			return type(sound) == "string" and love.sound.newSoundData(sound) or sound
+		end)
+		if not ok then
+			log("replay: can't decode sound " .. tostring(sound) .. ": " .. tostring(sd), "warning")
+		end
+		cache[sound] = ok and sd or false
+	end
+	return cache[sound] or nil
+end
+
+-- Mixes the logged sounds into a stereo float WAV `length` seconds long.
+function Player:writeSfx(length)
+	local ffi = require("ffi")
+	local ex = self.export
+	local n = math.max(1, math.ceil(length * SFX_RATE))
+	local mix = ffi.new("float[?]", n * 2)
+	local cache = {}
+	for _, e in ipairs(ex.sounds) do
+		local sd = loadSound(e.sound, cache)
+		if sd and e.volume > 0 and e.pitch > 0 then
+			local ch, len = sd:getChannelCount(), sd:getSampleCount()
+			local get
+			if sd:getBitDepth() == 16 then
+				local ptr = ffi.cast("const int16_t*", sd:getFFIPointer())
+				get = function(i, c)
+					return ptr[i * ch + c] / 32768
+				end
+			else
+				get = function(i, c)
+					return sd:getSample(i, c + 1)
+				end
+			end
+			local step = e.pitch * sd:getSampleRate() / SFX_RATE
+			local o, pos = round(e.t * SFX_RATE), 0
+			if o < 0 then
+				pos, o = -o * step, 0
+			end
+			while o < n and pos < len - 1 do
+				local i = math.floor(pos)
+				local f = pos - i
+				for c = 0, 1 do
+					local sc = ch == 1 and 0 or c
+					local a = get(i, sc)
+					mix[o * 2 + c] = mix[o * 2 + c] + (a + (get(i + 1, sc) - a) * f) * e.volume
+				end
+				o, pos = o + 1, pos + step
+			end
+		end
+	end
+	local bytes = n * 8
+	local header = love.data.pack("string", "<c4I4c4c4I4I2I2I4I4I2I2c4I4",
+		"RIFF", 36 + bytes, "WAVE", "fmt ", 16, 3, 2, SFX_RATE, SFX_RATE * 8, 8, 32, "data", bytes)
+	love.filesystem.write(ex.dir .. "/sfx.wav", header .. ffi.string(mix, bytes))
+end
+
 -- The video starts at level start, the song somewhere after that. Pausing
 -- mid-play restarts the song, which this doesn't account for.
 function Player:writeMuxHint()
 	local ex = self.export
+	local length
 	if ex.exact then
 		self:writeFrameList()
+		length = ex.times[ex.sent] + 1 / 60 - ex.times[1]
+	else
+		length = ex.sent / ex.fps
 	end
-	if not ex.songStart then
-		return
+	self:writeSfx(length)
+
+	local video = ex.exact and "-f concat -safe 0 -i frames.txt" or string.format("-framerate %d -i '%%06d.png'", ex.fps)
+	local audio
+	if ex.songStart then
+		local rate = self.header.rateMod or 1
+		local filters = {}
+		if ex.songStart > 0 then
+			filters[#filters + 1] = string.format("adelay=%d:all=1", round(ex.songStart * 1000))
+		end
+		if rate ~= 1 then
+			filters[#filters + 1] = string.format("asetrate=%d,aresample=%d", round(ex.sampleRate * rate), ex.sampleRate)
+		end
+		filters[#filters + 1] = string.format("volume=%.4f", ex.songVolume or 1)
+		audio = string.format("%s-i '%s' -filter_complex '[2:a]%s[m];[1:a][m]amix=inputs=2:duration=first:normalize=0[a]' -map 0:v -map '[a]'",
+			ex.songStart < 0 and string.format("-ss %.3f ", -ex.songStart) or "",
+			ex.songFile,
+			table.concat(filters, ","))
+	else
+		audio = "-map 0:v -map 1:a"
 	end
-	local rate = self.header.rateMod or 1
-	local filters = {}
-	if ex.songStart > 0 then
-		filters[#filters + 1] = string.format("adelay=%d:all=1", round(ex.songStart * 1000))
-	end
-	if rate ~= 1 then
-		filters[#filters + 1] = string.format("asetrate=%d,aresample=%d", round(ex.sampleRate * rate), ex.sampleRate)
-	end
-	local cmd = string.format("ffmpeg %s %s-i '%s' %s%s%s-c:v libx264 -pix_fmt yuv420p -shortest out.mp4\n",
-		ex.exact and "-f concat -safe 0 -i frames.txt" or string.format("-framerate %d -i '%%06d.png'", ex.fps),
-		ex.songStart < 0 and string.format("-ss %.3f ", -ex.songStart) or "",
-		ex.songFile,
-		#filters > 0 and ("-af '" .. table.concat(filters, ",") .. "' ") or "",
+	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s%s-c:v libx264 -pix_fmt yuv420p out.mp4\n",
+		video,
+		audio,
 		ex.exact and "-fps_mode vfr " or "",
 		ex.scale > 1 and string.format("-vf scale=iw*%d:ih*%d:flags=neighbor ", ex.scale, ex.scale) or "")
 	love.filesystem.write(ex.dir .. "/ffmpeg.txt", cmd)
