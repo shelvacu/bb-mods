@@ -58,7 +58,7 @@ local function result(tag)
 	local g = p.state
 	local r = p.header.result
 	L(tag, "replay misses", g.misses, "barelies", g.barelies, "hits", g.hits, "maxCombo", g.maxCombo,
-		"| orig", r.misses, r.barelies, r.hits, r.maxCombo, "| desync", p.desync, "pos", p.pos, "total", p.total)
+		"| orig", r.misses, r.barelies, r.hits, r.maxCombo, "| desync", p.desync, "pos", p.pos, "total", p.total, "| env", tostring(p.envDiff))
 end
 
 
@@ -84,6 +84,9 @@ function love.update(d)
 	if phase == "boot" and frame > 120 then
 		-- the menu's first-launch popup would otherwise sit over everything after a quit
 		savedata.seenIntroPopups = true
+		if os.getenv("BOT_COSTUME") then
+			savedata.costumes.currentCostume = os.getenv("BOT_COSTUME")
+		end
 		cLevel = LEVEL
 		returnData = { state = "Menu", vars = {} }
 		if cs.leave then cs:leave() end
@@ -122,6 +125,9 @@ function love.update(d)
 			setPhase("toWatch")
 		end
 	elseif phase == "toWatch" and phaseFrame > 60 then
+		if os.getenv("BOT_TAMPER") == "1" then
+			love.filesystem.write(LEVEL .. "tamper.txt", "not in the recording")
+		end
 		-- a finished play is saved after the Results state starts
 		local path = watchPath or R.lastSaved
 		R.queue = function() R.watchFile(path) end

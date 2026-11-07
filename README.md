@@ -68,7 +68,10 @@ original play; the overlay says so (or shows `DESYNC`) when playback reaches
 the end. Pauses are recorded and replayed too. A quit or restarted play ends
 where it was cut short (paused, if it was quit from the pause menu). The judgement-relevant settings
 (accessibility, input offset, costume, ...) are stored and swapped in while
-the replay runs. Delta-encoded and zlib'd, a play costs about 8 bytes per
+the replay runs. Each replay also records hashes of the level's and costume's
+files, the game's files and every mod, plus versions, all options, window mode
+and controllers; watching one warns if the level, game or mods differ from
+when it was recorded. Delta-encoded and zlib'd, a play costs about 8 bytes per
 frame, so ~30KB for two minutes at 30fps.
 
 Controls while watching: space pause, left/right seek 5s (shift: 1s), `,`/`.`

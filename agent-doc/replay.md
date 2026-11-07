@@ -21,6 +21,34 @@ its Game state is left: in the `Gamestate:init` wrapper for a restart (the new
 Game is already `cs`), otherwise in the `love.update` wrapper. The last frame
 of a cut-short play isn't desync-checked, like a finished one's.
 
+## Environment
+
+The header's `env` (from 2026-11-07) records what else might have affected
+the play. It defends against mistakes, not malice: nothing is signed.
+
+- Hashes are sha256. A tree's `hash` is the sha256 of its manifest: sorted
+  `path\tsha256\n` lines, paths relative to the tree's root.
+- `level`: every file in the level folder (`files` per path).
+- `costumeFiles`: the current costume's folder, found by name under
+  `costumes`, `Custom Costumes` and `Workshop`.
+- `game`: everything from the game's source except `levels/`, `costumes/` and
+  the mods dir, and anything whose real directory is the save dir. ~1100
+  files, so only the total and one hash per top-level folder (`folders`).
+- `mods`: every BBP mod: version, enabled, config, and file hashes (without
+  `config.json` and the (no)lovelyignore markers, so a settings change doesn't
+  look like a different mod).
+- Versions (game, love, lovely, OS, renderer), window mode, joysticks, all of
+  `savedata.options`, costume, April Fools, restartOn/noBarelyJudgements,
+  `startedFrom` (`returnData.state`) and `uptime`.
+
+Hashing runs on one thread: the game and the mods once at startup (what's
+loaded, not what's on disk later), the level and costume from `Gamestate:init`.
+Saving waits for unfinished ones (up to 10 s each).
+
+Watching re-hashes the level and compares it, the game, the game version and
+the enabled mods with the session's; differences go in the overlay (orange)
+and the log.
+
 ## Playback
 
 - The RNG is seeded at Game init, then reseeded with seed+1 at level start.

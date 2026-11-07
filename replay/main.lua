@@ -246,6 +246,240 @@ function sdfunc.save(...)
 	return baseSave(...)
 end
 
+-- --- environment -------------------------------------------------------------
+-- What else might have affected a play, so a replay that doesn't match can be
+-- explained. Files are hashed on a thread; a tree's hash is the sha256 of its
+-- manifest, sorted "path\tsha256\n" lines with paths relative to the root.
+
+local HASHER = [[
+require("love.filesystem")
+require("love.data")
+local jobs, done = ...
+
+local function set(s)
+	local t = {}
+	for x in (s or ""):gmatch("[^\n]+") do
+		t[x] = true
+	end
+	return t
+end
+
+local function sha(data)
+	return love.data.encode("string", "hex", love.data.hash("string", "sha256", data))
+end
+
+-- costumes can be nested in category folders
+local function findCostume(dir, name)
+	for _, item in ipairs(love.filesystem.getDirectoryItems(dir)) do
+		local p = dir .. "/" .. item
+		if love.filesystem.getInfo(p .. "/costume.json") then
+			if item == name then
+				return p
+			end
+		elseif #love.filesystem.getDirectoryItems(p) > 0 then
+			local found = findCostume(p, name)
+			if found then
+				return found
+			end
+		end
+	end
+end
+
+while true do
+	local job = jobs:demand()
+	if job == "stop" then
+		return
+	end
+	local root = job.root
+	if job.costume then
+		root = nil
+		for dir in job.costume:gmatch("[^\n]+") do
+			root = findCostume(dir, job.name)
+			if root then
+				break
+			end
+		end
+	end
+	local excludeTop, excludeReal = set(job.excludeTop), set(job.excludeReal)
+	local lines = {}
+	local function walk(dir, rel)
+		for _, item in ipairs(love.filesystem.getDirectoryItems(dir)) do
+			local p = dir == "" and item or dir .. "/" .. item
+			local r = rel == "" and item or rel .. "/" .. item
+			if not (rel == "" and excludeTop[item]) and not excludeReal[love.filesystem.getRealDirectory(p) or ""] then
+				local info = love.filesystem.getInfo(p)
+				-- physfs reports symlinks without saying what they point at
+				if info and (info.type == "directory" or info.type == "symlink" and #love.filesystem.getDirectoryItems(p) > 0) then
+					walk(p, r)
+				elseif info then
+					local data = love.filesystem.read(p)
+					lines[#lines + 1] = r .. "\t" .. (data and sha(data) or "unreadable")
+				end
+			end
+		end
+	end
+	if root then
+		walk(root, "")
+	end
+	table.sort(lines)
+	done:push({ id = job.id, root = root or "", manifest = #lines > 0 and table.concat(lines, "\n") .. "\n" or "" })
+end
+]]
+
+local hasher = { jobs = love.thread.newChannel(), done = love.thread.newChannel(), results = {}, pending = {}, discard = {} }
+hasher.thread = love.thread.newThread(love.filesystem.newFileData(HASHER, "vacu-replay-hash.lua"))
+hasher.thread:start(hasher.jobs, hasher.done)
+
+local function hashTree(id, job)
+	job.id = id
+	hasher.pending[id] = true
+	hasher.results[id] = nil
+	hasher.jobs:push(job)
+end
+
+local function parseManifest(r)
+	local files, count = {}, 0
+	for path, h in r.manifest:gmatch("([^\t\n]+)\t([^\n]+)") do
+		files[path] = h
+		count = count + 1
+	end
+	return {
+		root = r.root,
+		hash = love.data.encode("string", "hex", love.data.hash("string", "sha256", r.manifest)),
+		count = count,
+		files = files,
+	}
+end
+
+local function collectHashes(wait, id)
+	if wait and hasher.thread:getError() then
+		log("replay: hashing failed: " .. hasher.thread:getError(), "warning")
+		wait = nil
+	end
+	while true do
+		local r
+		if wait and hasher.pending[id] then
+			r = hasher.done:demand(wait)
+			if not r then
+				local err = hasher.thread:getError()
+				log("replay: gave up waiting for hashes of " .. id .. (err and ": " .. err or ""), "warning")
+				return
+			end
+		else
+			r = hasher.done:pop()
+		end
+		if not r then
+			return
+		end
+		hasher.pending[r.id] = nil
+		if hasher.discard[r.id] then
+			hasher.discard[r.id] = nil
+		else
+			hasher.results[r.id] = parseManifest(r)
+		end
+	end
+end
+
+-- The game's files can be ~100MB, so they're summarised per top-level folder.
+local function summarise(tree)
+	local groups, lines = {}, {}
+	for path, h in pairs(tree.files) do
+		local top = path:match("^[^/]+")
+		groups[top] = groups[top] or {}
+		table.insert(groups[top], path .. "\t" .. h)
+	end
+	for top, g in pairs(groups) do
+		table.sort(g)
+		lines[top] = love.data.encode("string", "hex",
+			love.data.hash("string", "sha256", table.concat(g, "\n") .. "\n"))
+	end
+	return { hash = tree.hash, count = tree.count, folders = lines }
+end
+
+do
+	local excludeTop = { "levels", "costumes", "Mods", bbpModsDir or "Mods" }
+	hashTree("game", {
+		root = "",
+		excludeTop = table.concat(excludeTop, "\n"),
+		excludeReal = love.filesystem.getSaveDirectory(),
+	})
+	for id, m in pairs(bbp and bbp.loader.mods or {}) do
+		hashTree("mod:" .. id, { root = m.path, excludeTop = ".lovelyignore\n.nolovelyignore\nconfig.json" })
+	end
+end
+
+local function lovelyVersion()
+	local ok, lovely = pcall(require, "lovely")
+	return ok and type(lovely) == "table" and lovely.version or nil
+end
+
+-- Things that are already known when a level starts.
+local function captureEnvironment(g)
+	local w, h, flags = love.window.getMode()
+	local joysticks = {}
+	for _, j in ipairs(love.joystick.getJoysticks()) do
+		joysticks[#joysticks + 1] = { name = j:getName(), guid = j:getGUID(), gamepad = j:isGamepad() }
+	end
+	local name, gver, vendor, device = love.graphics.getRendererInfo()
+	local maj, min, rev, codename = love.getVersion()
+	return {
+		gameVersion = version,
+		love = string.format("%d.%d.%d %s", maj, min, rev, codename),
+		lovely = lovelyVersion(),
+		os = love.system.getOS(),
+		renderer = { name = name, version = gver, vendor = vendor, device = device },
+		window = { width = w, height = h, flags = plain(flags, 0) },
+		joysticks = joysticks,
+		options = plain(savedata.options, 0),
+		costume = savedata.costumes and savedata.costumes.currentCostume,
+		theFunnyIsActivated = TheFunnyIsActivated,
+		restartOn = g.restartOn,
+		noBarelyJudgements = g.noBarelyJudgements,
+		startedFrom = returnData and returnData.state,
+		uptime = love.timer.getTime(),
+	}
+end
+
+local function startTreeHashes(r)
+	r.hashIds = { level = "level:" .. tostring(r), costume = "costume:" .. tostring(r) }
+	hashTree(r.hashIds.level, { root = (r.cLevel or ""):gsub("/$", "") })
+	local costume = savedata.costumes and savedata.costumes.currentCostume
+	if costume and costume ~= "none" then
+		hashTree(r.hashIds.costume, { costume = "costumes\nCustom Costumes\nWorkshop", name = costume })
+	else
+		r.hashIds.costume = nil
+	end
+end
+
+-- Waits for anything still being hashed: a play rarely ends that soon.
+local function finishEnvironment(r)
+	local env = r.env
+	local res = hasher.results
+	for _, id in pairs(r.hashIds) do
+		collectHashes(10, id)
+	end
+	collectHashes(10, "game")
+	env.level = res[r.hashIds.level] and plain(res[r.hashIds.level], 0)
+	env.costumeFiles = r.hashIds.costume and res[r.hashIds.costume] and plain(res[r.hashIds.costume], 0)
+	env.game = res.game and summarise(res.game)
+	env.mods = {}
+	for id, m in pairs(bbp and bbp.loader.mods or {}) do
+		collectHashes(10, "mod:" .. id)
+		local t = res["mod:" .. id]
+		env.mods[id] = {
+			version = m.version,
+			enabled = m.enabled and true or false,
+			config = plain(m.config, 0),
+			hash = t and t.hash,
+			files = t and plain(t.files, 0),
+		}
+	end
+	for _, id in pairs(r.hashIds) do
+		res[id] = nil
+	end
+	return env
+end
+
 -- --- recording ---------------------------------------------------------------
 
 local function newFrame()
@@ -277,6 +511,7 @@ local function saveRecording(r, ending)
 		rateMod = r.rateMod,
 		seed = r.seed,
 		settings = r.settings,
+		env = finishEnvironment(r),
 		recordedAt = os.time(),
 		ending = ending,
 		frames = #r.frames,
@@ -305,12 +540,16 @@ end
 -- Once the play's Game state has been left: for the results screen, a restart
 -- (the new Game is already cs) or anything else.
 local function finishRecording(r)
-	if not r.started or r.broken or #r.frames == 0 then
+	local ending = r.state.results and "results" or cs.name == "Game" and "restart" or "quit"
+	if r.started and not r.broken and #r.frames > 0 and (ending == "results" or cfg.saveUnfinished ~= false) then
+		saveRecording(r, ending)
 		return
 	end
-	local ending = r.state.results and "results" or cs.name == "Game" and "restart" or "quit"
-	if ending == "results" or cfg.saveUnfinished ~= false then
-		saveRecording(r, ending)
+	for _, id in pairs(r.hashIds) do
+		if hasher.pending[id] then
+			hasher.discard[id] = true
+		end
+		hasher.results[id] = nil
 	end
 end
 
@@ -323,6 +562,7 @@ local function recordUpdate(self, dt)
 		baseUpdate(self, dt)
 		if wasPending and not self.startPending then
 			rec.started = true
+			rec.env = captureEnvironment(self)
 			rec.rateMod = self.rateMod
 			rec.endPaused = self.paused
 			rec.pendingReal = 0
@@ -431,12 +671,109 @@ function R.watch(data, name)
 		showOverlay = true,
 	}, Player)
 
+	if header.env then
+		p.envPending = true
+		hashTree("watch:level", { root = (header.cLevel or ""):gsub("/$", "") })
+	end
+
 	leaveCurrentState()
 	R.player = p
 	p.realSettings = swapSettings(header.settings or {}, true)
 	p.mouseHidden = mouse.hidden
 	mouse.hidden = true
 	p:spawn()
+end
+
+-- What differs between the recording's environment and now, or nil.
+local function names(t, max)
+	table.sort(t)
+	if #t > max then
+		return table.concat(t, ", ", 1, max) .. ", +" .. (#t - max)
+	end
+	return table.concat(t, ", ")
+end
+
+local function diffFiles(old, new)
+	local out = {}
+	for path, h in pairs(old or {}) do
+		if not new[path] then
+			out[#out + 1] = path .. " missing"
+		elseif new[path] ~= h then
+			out[#out + 1] = path
+		end
+	end
+	for path in pairs(new) do
+		if not (old or {})[path] then
+			out[#out + 1] = path .. " added"
+		end
+	end
+	return out
+end
+
+function Player:compareEnvironment()
+	local env, res = self.header.env, hasher.results
+	local parts = {}
+	if env.gameVersion ~= version then
+		parts[#parts + 1] = "game version"
+	end
+	if env.game and res.game and env.game.hash ~= res.game.hash then
+		local now = summarise(res.game).folders
+		local folders = {}
+		for top, h in pairs(env.game.folders or {}) do
+			if now[top] ~= h then
+				folders[#folders + 1] = top
+			end
+		end
+		for top in pairs(now) do
+			if not (env.game.folders or {})[top] then
+				folders[#folders + 1] = top
+			end
+		end
+		parts[#parts + 1] = "game files (" .. names(folders, 4) .. ")"
+	end
+	local level = res["watch:level"]
+	if env.level and level and env.level.hash ~= level.hash then
+		parts[#parts + 1] = "level (" .. names(diffFiles(env.level.files, level.files), 3) .. ")"
+	end
+	local mods = {}
+	for id, m in pairs(env.mods or {}) do
+		local now = bbp and bbp.loader.mods[id]
+		local t = res["mod:" .. id]
+		if m.enabled and not (now and now.enabled) then
+			mods[#mods + 1] = id .. " missing"
+		elseif m.enabled and t and m.hash ~= t.hash then
+			mods[#mods + 1] = id
+		end
+	end
+	for id, now in pairs(bbp and bbp.loader.mods or {}) do
+		if now.enabled and not ((env.mods or {})[id] or {}).enabled then
+			mods[#mods + 1] = id .. " added"
+		end
+	end
+	if #mods > 0 then
+		parts[#parts + 1] = "mods (" .. names(mods, 3) .. ")"
+	end
+	if #parts > 0 then
+		return "differs from the recording: " .. table.concat(parts, "; ")
+	end
+end
+
+-- Hashes still coming in are checked again on later frames.
+function Player:checkEnvironment()
+	if not self.envPending then
+		return
+	end
+	collectHashes()
+	for id in pairs(hasher.pending) do
+		if id == "game" or id == "watch:level" or id:match("^mod:") then
+			return
+		end
+	end
+	self.envPending = false
+	self.envDiff = self:compareEnvironment()
+	if self.envDiff then
+		log("replay " .. self.name .. " " .. self.envDiff, "warning")
+	end
 end
 
 function R.watchFile(path)
@@ -679,6 +1016,7 @@ end
 
 function Player:update(g, realDt)
 	local d = love.timer.getDelta()
+	self:checkEnvironment()
 
 	if not self.started then
 		local savedPressed = maininput.pressed
@@ -821,6 +1159,7 @@ function Gamestate:init(...)
 					frames = {},
 					pendingReal = 0,
 				}
+				startTreeHashes(rec)
 				reseed(rec.seed)
 			end
 		end
@@ -1431,7 +1770,8 @@ function Player:drawOverlay()
 	local frac = self.total > 0 and math.min(1, shownPos / self.total) or 0
 
 	love.graphics.setColor(0, 0, 0, 0.6)
-	love.graphics.rectangle("fill", x - 4, y - 44, w + 8, h + 48)
+	local extra = self.envDiff and 18 or 0
+	love.graphics.rectangle("fill", x - 4, y - 44 - extra, w + 8, h + 48 + extra)
 	love.graphics.setColor(1, 1, 1, 0.3)
 	love.graphics.rectangle("fill", x, y, w, h)
 	love.graphics.setColor(1, 1, 1, 1)
@@ -1460,6 +1800,11 @@ function Player:drawOverlay()
 			status = status .. string.format("  - DESYNC: %s misses / %s barelies, original %s / %s",
 				tostring(g.misses), tostring(g.barelies), tostring(r.misses), tostring(r.barelies))
 		end
+	end
+	if self.envDiff then
+		love.graphics.setColor(1, 0.7, 0.3, 1)
+		love.graphics.print(self.envDiff, x, y - 58)
+		love.graphics.setColor(1, 1, 1, 1)
 	end
 	love.graphics.print(status, x, y - 40)
 	love.graphics.print(R.message or
