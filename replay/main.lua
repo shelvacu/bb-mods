@@ -1121,9 +1121,11 @@ function Player:writeMuxHint()
 	else
 		audio = "-map 0:v -map 1:a"
 	end
-	-- 4:2:0 chroma blocks straddle game pixels at odd scales, fringing edges
+	-- 4:2:0 chroma blocks straddle game pixels at odd scales, fringing edges.
+	-- love writes few-colour frames as pal8, which swscale's neighbour scaling
+	-- turns into yellow fringes, hence rgb24 first.
 	local pixFmt = ex.scale % 2 == 0 and "yuv420p" or "yuv444p"
-	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s-vf 'scale=iw*%d:ih*%d:flags=neighbor,scale=out_color_matrix=bt709,format=%s' "
+	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s-vf 'format=rgb24,scale=iw*%d:ih*%d:flags=neighbor,scale=out_color_matrix=bt709,format=%s' "
 		.. "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -tune animation -crf %d out.mp4\n",
 		video,
 		audio,

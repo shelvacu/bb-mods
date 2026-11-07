@@ -66,6 +66,9 @@ plus a nearest-neighbour `scale` filter for `exportScale`. At odd scales,
 4:2:0 chroma blocks straddle game pixels and fringe edges (dark yellow up-left
 of light shapes), so odd scales encode yuv444p and even ones yuv420p. The
 RGB->YUV step uses and tags BT.709 (swscale defaults to untagged BT.601).
+love's PNG encoder picks pal8 for frames with few colours, and swscale's
+neighbour upscale of pal8 draws a solid yellow line up-left of dark edges
+(the "yellow outline" bug), so `-vf` starts with `format=rgb24`.
 x264's default crf 23 rings around hard edges far more than chroma does (max
 error 53/255 vs 8 at `-crf 12 -tune animation`), hence `exportCrf`.
 The rig can't show any of this: its passthrough shaders make 1-bit frames. The song's
