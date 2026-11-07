@@ -66,9 +66,17 @@ plus a nearest-neighbour `scale` filter for `exportScale`. At odd scales,
 4:2:0 chroma blocks straddle game pixels and fringe edges (dark yellow up-left
 of light shapes), so odd scales encode yuv444p and even ones yuv420p. The
 RGB->YUV step uses and tags BT.709 (swscale defaults to untagged BT.601).
-love's PNG encoder picks pal8 for frames with few colours, and swscale's
-neighbour upscale of pal8 draws a solid yellow line up-left of dark edges
-(the "yellow outline" bug), so `-vf` starts with `format=rgb24`.
+love's PNG encoder picks pal8 for frames with few colours, which caused the
+"yellow outline" bug, so `-vf` starts with `format=rgb24`. Root cause
+(ffmpeg 9.0.2, still in master as of 2026-11-06): vf_scale advertises PAL8
+output, lavfi picks it as the no-loss match for a pal8 input, and vf_scale
+then renders BGR8 (3:3:2) with the systematic palette. swscale's BGR8
+error diffusion (`yuv2rgb_write_full`, `SWS_DITHER_ED`) computes the error
+from the unclipped value, and 3-bit levels top out at 7*36 = 252, so every
+white pixel adds ~3 to red/green error that is never spent. The backlog
+dumps into the first dark pixels to the right/below. Blue's 3*85 = 255 is
+exact, hence yellow. [swscale-ed-clip.patch](swscale-ed-clip.patch) (clip
+before computing the error) fixes it with unchanged gradient dithering.
 x264's default crf 23 rings around hard edges far more than chroma does (max
 error 53/255 vs 8 at `-crf 12 -tune animation`), hence `exportCrf`.
 The rig can't show any of this: its passthrough shaders make 1-bit frames. The song's

@@ -1,0 +1,18 @@
+--- a/libswscale/output.c	2026-11-06 23:30:53.387317027 -0800
++++ b/libswscale/output.c	2026-11-06 23:34:26.246635034 -0800
+@@ -2098,9 +2098,12 @@
+             r = av_clip(r, 0, isrgb8 ? 7 : 1);
+             g = av_clip(g, 0, isrgb8 ? 7 : 3);
+             b = av_clip(b, 0, isrgb8 ? 3 : 1);
+-            err[0] = R - r*(isrgb8 ? 36 : 255);
+-            err[1] = G - g*(isrgb8 ? 36 : 85);
+-            err[2] = B - b*(isrgb8 ? 85 : 255);
++            /* error from the clipped value: the top level (252 for 3 bits)
++             * is below 255, so unclipped error would grow without bound
++             * across saturated areas */
++            err[0] = av_clip_uint8(R) - r*(isrgb8 ? 36 : 255);
++            err[1] = av_clip_uint8(G) - g*(isrgb8 ? 36 : 85);
++            err[2] = av_clip_uint8(B) - b*(isrgb8 ? 85 : 255);
+             break;
+         case SWS_DITHER_A_DITHER:
+             if (isrgb8) {
