@@ -62,7 +62,11 @@ lovebpm syncs to `tell()`, so the median offset is used.
 song with `atrim` (from the median offset), `asetrate` for rate mods and
 `adelay`; they're mixed, then `volume@song` at the song's starting volume, and
 `amix`ed onto `sfx.wav` (`duration=first`, so no `-shortest`),
-plus a nearest-neighbour `scale` filter for `exportScale`. The song's
+plus a nearest-neighbour `scale` filter for `exportScale`. At odd scales,
+4:2:0 chroma blocks straddle game pixels and fringe edges (dark yellow up-left
+of light shapes), so odd scales encode yuv444p and even ones yuv420p. The
+RGB->YUV step uses and tags BT.709 (swscale defaults to untagged BT.601).
+The rig can't show any of this: its passthrough shaders make 1-bit frames. The song's
 `volume` is logged after every export step; if it changes (Damoclism fades it
 when you die), `songvolume.txt` holds `asendcmd` commands for `volume@song`,
 timed on the video's timeline (the filter sits after `adelay`/`asetrate`).

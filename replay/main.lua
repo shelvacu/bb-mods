@@ -1121,11 +1121,14 @@ function Player:writeMuxHint()
 	else
 		audio = "-map 0:v -map 1:a"
 	end
-	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s%s-c:v libx264 -pix_fmt yuv420p out.mp4\n",
+	-- 4:2:0 chroma blocks straddle game pixels at odd scales, fringing edges
+	local pixFmt = ex.scale % 2 == 0 and "yuv420p" or "yuv444p"
+	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s-vf 'scale=iw*%d:ih*%d:flags=neighbor,scale=out_color_matrix=bt709,format=%s' "
+		.. "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 out.mp4\n",
 		video,
 		audio,
 		ex.exact and "-fps_mode vfr " or "",
-		ex.scale > 1 and string.format("-vf scale=iw*%d:ih*%d:flags=neighbor ", ex.scale, ex.scale) or "")
+		ex.scale, ex.scale, pixFmt)
 	love.filesystem.write(ex.dir .. "/ffmpeg.txt", cmd)
 end
 
