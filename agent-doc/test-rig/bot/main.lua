@@ -4,8 +4,13 @@ local function L(...)
 	print("[BOT] " .. table.concat(t, " "))
 	io.stdout:flush()
 end
-local LEVEL = os.getenv("BOT_LEVEL") or "levels/Finished levels/coderemix/"
-local VARIANT = os.getenv("BOT_VARIANT") or "easy"
+local function playedHash()
+	local d = love.filesystem.read("savedata/playedlevels.json") or ""
+	return love.data.encode("string", "hex", love.data.hash("string", "md5", d))
+end
+
+local LEVEL = os.getenv("BOT_LEVEL") or "Mods/aaa-bot/level/"
+local VARIANT = os.getenv("BOT_VARIANT") or "test"
 local phase, frame, phaseFrame = "boot", 0, 0
 local function setPhase(p) phase = p; phaseFrame = 0; L("phase", p) end
 local lastClick = 0
@@ -68,6 +73,11 @@ function love.update(d)
 	if press then maininput.pressed = nil end
 	local R = VacuReplay
 	local p = R.player
+	if cs.name == "Error" then
+		L("game hit an error, quitting")
+		love.event.quit()
+		return
+	end
 	if phase == "boot" and frame > 120 then
 		cLevel = LEVEL
 		returnData = { state = "Menu", vars = {} }
@@ -122,17 +132,29 @@ function love.update(d)
 			p:seek(p.total)
 		elseif p.sought10 and p.finished and not p.seekTarget then
 			result("watch-end")
-			bbp.loader.mods["replay"].config.exportFps = tonumber(os.getenv("BOT_FPS") or "30")
-			bbp.loader.mods["replay"].config.exportScale = tonumber(os.getenv("BOT_SCALE") or "1")
-			bbp.loader.mods["replay"].config.exportInterpolate = os.getenv("BOT_INTERP") == "1"
-			bbp.loader.mods["replay"].config.exportExact = os.getenv("BOT_EXACT") == "1"
+			local o = R.exportOpts
+			o.fps = tonumber(os.getenv("BOT_FPS") or "30")
+			o.scale = tonumber(os.getenv("BOT_SCALE") or "1")
+			o.interpolate = os.getenv("BOT_INTERP") == "1"
+			o.exact = os.getenv("BOT_EXACT") == "1"
+			o.resultsLength = tonumber(os.getenv("BOT_RESULTS") or "3")
+			L("playedlevels", playedHash())
+			-- without imgui, F7 exports straight away
 			love.keypressed("f7")
+			L("export dialog", tostring(p.exportDialog))
+			if p.exportDialog then
+				p:startExport(o)
+			end
 			setPhase("export")
 		end
 	elseif phase == "export" and p then
 		if phaseFrame % 300 == 0 then L("export frame", p.export and p.export.sent, "pos", p.pos) end
+		if p.export and p.export.resultsEnd and not p.loggedResults then
+			p.loggedResults = true
+			L("score screen export from", p.export.resultsStart, "state", cs.name)
+		end
 		if not p.export then
-			L("export done:", R.message)
+			L("export done:", R.message, "state", cs.name, "seeking", tostring(p.seekTarget), "playedlevels", playedHash())
 			result("export-end")
 			love.keypressed("escape")
 			setPhase("exit")

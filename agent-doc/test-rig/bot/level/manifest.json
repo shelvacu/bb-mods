@@ -1,0 +1,26 @@
+{
+	"defaultVariant": "test",
+	"metadata": {
+		"artist": "replay test rig",
+		"bg": false,
+		"charter": "bot",
+		"description": "Short level exercising every note type, for agent-doc/test-rig.",
+		"difficulty": 3,
+		"songName": "Rig Test",
+		"lightWarning": false
+	},
+	"properties": {
+		"formatversion": 17
+	},
+	"variants": [
+		{
+			"charter": "bot",
+			"difficulty": 3,
+			"display": "Test",
+			"hidden": false,
+			"levelFile": "level-test.json",
+			"name": "test",
+			"slot": 0
+		}
+	]
+}

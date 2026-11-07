@@ -1,0 +1,110 @@
+{
+	"properties": {
+		"formatversion": 17,
+		"loadBeat": -1,
+		"offset": 4,
+		"speed": 75,
+		"startBeat": 0
+	},
+	"events": [
+		{
+			"angle": 0,
+			"order": -999,
+			"time": -1,
+			"type": "setColor",
+			"color": 0,
+			"r": 21,
+			"g": 29,
+			"b": 19
+		},
+		{
+			"angle": 0,
+			"order": -999,
+			"time": -1,
+			"type": "setColor",
+			"color": 1,
+			"r": 70,
+			"g": 255,
+			"b": 0
+		},
+		{
+			"angle": 0,
+			"bpm": 120,
+			"file": "song.ogg",
+			"order": 0,
+			"time": 0,
+			"type": "play",
+			"volume": 1
+		},
+		{
+			"angle": 0,
+			"order": 0,
+			"time": 6,
+			"type": "ease",
+			"var": "vfx.pixelate",
+			"value": 3,
+			"duration": 2,
+			"ease": "outSine"
+		},
+		{
+			"angle": 0,
+			"order": 0,
+			"time": 10,
+			"type": "hom",
+			"enable": true
+		},
+		{
+			"angle": 0,
+			"order": 0,
+			"time": 12,
+			"type": "noise",
+			"chance": 0.3,
+			"color": 0
+		},
+		{
+			"angle": 0,
+			"order": 0,
+			"time": 14,
+			"type": "hom",
+			"enable": false
+		},
+		{
+			"angle": 0,
+			"order": 0,
+			"time": 18,
+			"type": "setColor",
+			"color": 1,
+			"r": 255,
+			"g": 80,
+			"b": 80,
+			"duration": 2,
+			"ease": "linear"
+		},
+		{
+			"angle": 0,
+			"time": 24,
+			"type": "setBPM",
+			"bpm": 150
+		},
+		{
+			"angle": 0,
+			"time": 26,
+			"type": "playSound",
+			"sound": "click"
+		},
+		{
+			"angle": 0,
+			"time": 27,
+			"type": "playSound",
+			"sound": "click",
+			"pitch": 1.5,
+			"volume": 0.5
+		},
+		{
+			"angle": 0,
+			"time": 38,
+			"type": "showResults",
+			"fadeTime": 2
+		}
+	]
+}

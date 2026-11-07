@@ -1,0 +1,221 @@
+[
+	{
+		"angle": 0,
+		"time": 4,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 5,
+		"type": "block"
+	},
+	{
+		"angle": 180,
+		"time": 6,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 7,
+		"type": "block"
+	},
+	{
+		"angle": 45,
+		"time": 8,
+		"type": "side"
+	},
+	{
+		"angle": 225,
+		"time": 9,
+		"type": "side"
+	},
+	{
+		"angle": 0,
+		"angle2": 90,
+		"duration": 1,
+		"time": 10,
+		"type": "hold"
+	},
+	{
+		"angle": 180,
+		"speedMult": 1.5,
+		"time": 12,
+		"type": "extraTap"
+	},
+	{
+		"angle": 90,
+		"time": 13,
+		"type": "inverse"
+	},
+	{
+		"angle": 270,
+		"time": 14,
+		"type": "mine"
+	},
+	{
+		"angle": 0,
+		"angle2": 45,
+		"duration": 1,
+		"time": 15,
+		"type": "mineHold"
+	},
+	{
+		"angle": 0,
+		"points": [
+			[
+				1,
+				0.75
+			],
+			[
+				2,
+				1
+			]
+		],
+		"time": 16,
+		"type": "setBounceHeight"
+	},
+	{
+		"angle": 180,
+		"bounces": 3,
+		"delay": 1,
+		"rotation": 45,
+		"time": 17,
+		"type": "bounce"
+	},
+	{
+		"angle": 90,
+		"angle2": 180,
+		"doDithering": true,
+		"duration": 1,
+		"time": 21,
+		"type": "trace"
+	},
+	{
+		"angle": 0,
+		"duration": 1,
+		"ease": "outSine",
+		"newWidth": 45,
+		"paddle": 1,
+		"time": 22,
+		"type": "paddles"
+	},
+	{
+		"angle": 0.0,
+		"time": 23.0,
+		"type": "block"
+	},
+	{
+		"angle": 67.5,
+		"time": 23.5,
+		"type": "block"
+	},
+	{
+		"angle": 135.0,
+		"time": 24.0,
+		"type": "block"
+	},
+	{
+		"angle": 202.5,
+		"time": 24.5,
+		"type": "block"
+	},
+	{
+		"angle": 270.0,
+		"time": 25.0,
+		"type": "block"
+	},
+	{
+		"angle": 337.5,
+		"time": 25.5,
+		"type": "block"
+	},
+	{
+		"angle": 45.0,
+		"time": 26.0,
+		"type": "block"
+	},
+	{
+		"angle": 112.5,
+		"time": 26.5,
+		"type": "block"
+	},
+	{
+		"angle": 180.0,
+		"time": 27.0,
+		"type": "block"
+	},
+	{
+		"angle": 247.5,
+		"time": 27.5,
+		"type": "block"
+	},
+	{
+		"angle": 315.0,
+		"time": 28.0,
+		"type": "block"
+	},
+	{
+		"angle": 22.5,
+		"time": 28.5,
+		"type": "block"
+	},
+	{
+		"angle": 90.0,
+		"time": 29.0,
+		"type": "block"
+	},
+	{
+		"angle": 157.5,
+		"time": 29.5,
+		"type": "block"
+	},
+	{
+		"angle": 225.0,
+		"time": 30.0,
+		"type": "block"
+	},
+	{
+		"angle": 292.5,
+		"time": 30.5,
+		"type": "block"
+	},
+	{
+		"angle": 0.0,
+		"time": 31.0,
+		"type": "block"
+	},
+	{
+		"angle": 67.5,
+		"time": 31.5,
+		"type": "block"
+	},
+	{
+		"angle": 0,
+		"duration": 1,
+		"ease": "outSine",
+		"newWidth": 70,
+		"paddle": 1,
+		"time": 32,
+		"type": "paddles"
+	},
+	{
+		"angle": 315,
+		"time": 33,
+		"type": "side"
+	},
+	{
+		"angle": 135,
+		"time": 34,
+		"type": "extraTap"
+	},
+	{
+		"angle": 0,
+		"time": 35,
+		"type": "block"
+	},
+	{
+		"angle": 180,
+		"time": 36,
+		"type": "block"
+	}
+]

@@ -374,8 +374,13 @@ function Player:spawn()
 	self.desync = 0
 	self.lastBeat, self.lastAngle, self.lastRealT, self.consumed = nil, nil, 0, 0
 	self.lastMouse, self.cursor = nil, nil
+	self.resultsArgs = nil
 
-	g.goToResults = function(st)
+	self.realGoToResults = g.goToResults
+	g.goToResults = function(st, ...)
+		if not st.results then
+			p.resultsArgs = { n = select("#", ...), ... }
+		end
 		st.results = true
 		p.reachedResults = true
 	end
@@ -439,9 +444,17 @@ function Player:mute(on)
 	end
 end
 
+function Player:owns(state)
+	return state == self.state or (state ~= nil and state == self.resultsState)
+end
+
 function Player:cleanup()
 	R.player = nil
 	self:mute(false)
+	if self.resultsState then
+		self.resultsState:leave()
+		self.resultsState = nil
+	end
 	if self.realSettings then
 		swapSettings(self.realSettings)
 		self.realSettings = nil
@@ -452,6 +465,18 @@ function Player:cleanup()
 	end
 end
 
+-- Game:leave needs the level loaded (vfx is set up by then).
+local function leaveGame(g)
+	if g.vfx then
+		g:leave()
+	else
+		if g.loadThread then
+			g.loadThread:release()
+		end
+		em.clear()
+	end
+end
+
 function Player:requestExit()
 	R.queue = function()
 		local g = self.state
@@ -459,7 +484,7 @@ function Player:requestExit()
 		if cs ~= g then
 			return
 		end
-		g:leave()
+		leaveGame(g)
 		local rd = returnData or { state = "Menu", vars = {} }
 		cs = bs.load(rd.state)
 		for k, v in pairs(rd.vars or {}) do
@@ -471,7 +496,7 @@ end
 
 -- Restart the level from scratch and fast-forward to `t`.
 function Player:restartAt(t)
-	self.state:leave()
+	leaveGame(self.state)
 	self:spawn()
 	self.seekTarget = t
 end
@@ -735,7 +760,7 @@ local baseTePlayOne = te.playOne
 
 local function exporting()
 	local p = R.player
-	return p and cs == p.state and p.export and not p.export.ending and p
+	return p and p:owns(cs) and p.export and not p.export.ending and p
 end
 
 function te.play(sound, sourceType, tags, volume, pitch, func)
@@ -787,7 +812,7 @@ end
 
 function Gamestate:update(dt)
 	local p = R.player
-	if p and p.state == self then
+	if p and p:owns(self) then
 		return p:update(self, dt)
 	end
 	if rec and rec.state == self then
@@ -813,18 +838,39 @@ while true do
 end
 ]]
 
-function Player:startExport()
-	local fps = math.max(1, math.floor(cfg.exportFps or 60))
-	local scale = math.max(1, math.floor(cfg.exportScale or 3))
-	local exact = cfg.exportExact and true or false
+local EXPORT_DEFAULTS = {
+	exact = false,
+	fps = 60,
+	scale = 3,
+	crf = 12,
+	threads = 4,
+	interpolate = false,
+	resultsLength = 10,
+}
+
+-- What the export dialog last used, for this session.
+R.exportOpts = R.exportOpts or {}
+for k, v in pairs(EXPORT_DEFAULTS) do
+	if R.exportOpts[k] == nil then
+		R.exportOpts[k] = v
+	end
+end
+
+function Player:startExport(opts)
+	self.exportDialog = false
+	local fps = math.max(1, math.floor(opts.fps))
+	local exact = opts.exact and true or false
 	local dir = DIR .. "/" .. self.name .. "-" .. (exact and "exact" or fps .. "fps")
 	love.filesystem.createDirectory(dir)
 
 	local ex = {
 		fps = fps,
 		exact = exact,
+		interpolate = opts.interpolate and not exact,
+		resultsLength = math.max(0, opts.resultsLength),
+		crf = math.max(0, math.min(51, math.floor(opts.crf))),
 		times = {},
-		scale = scale,
+		scale = math.max(1, math.floor(opts.scale)),
 		dir = dir,
 		n = 0,
 		sent = 0,
@@ -841,7 +887,7 @@ function Player:startExport()
 		canvas = love.graphics.newCanvas(shuv.canvasShaded:getDimensions()),
 	}
 	local code = love.filesystem.newFileData(WORKER, "vacu-replay-png.lua")
-	for i = 1, math.max(1, math.floor(cfg.exportThreads or 4)) do
+	for i = 1, math.max(1, math.floor(opts.threads)) do
 		local th = love.thread.newThread(code)
 		th:start(ex.jobs, ex.done)
 		ex.workers[i] = th
@@ -867,6 +913,149 @@ function Player:stopExport()
 		end
 	end
 	self:mute(false)
+	if self.resultsState then
+		self:leaveResults()
+	end
+end
+
+local function deepCopy(v)
+	if type(v) ~= "table" then
+		return v
+	end
+	local out = {}
+	for k, x in pairs(v) do
+		out[k] = deepCopy(x)
+	end
+	return out
+end
+
+-- In place, since other code holds references to savedata's subtables.
+local function restoreInto(t, snapshot)
+	for k in pairs(t) do
+		if snapshot[k] == nil then
+			t[k] = nil
+		end
+	end
+	for k, v in pairs(snapshot) do
+		if type(v) == "table" and type(t[k]) == "table" then
+			restoreInto(t[k], v)
+		else
+			t[k] = v
+		end
+	end
+end
+
+local UNLOCK_SIDE_EFFECTS = {
+	"queueToast",
+	"triggerAchievement",
+	"postLevelComplete",
+	"checkAchievementPredicate",
+	"checkRankAchievements",
+	"setSaveValue",
+	"setUnlockState",
+	"saveUnlockSaveData",
+	"checkCostumeUnlocks",
+	"checkMapUnlocks",
+}
+
+-- Results:init saves the score and play history, unlocks things, and can head
+-- off to Credits (Era Chimaera) or a hidden level. A replay should do none of it.
+local function withoutSideEffects(fn)
+	local snapshot = deepCopy(savedata)
+	local saved = {}
+	local function stub(t, k, v)
+		saved[#saved + 1] = { t, k, t[k] }
+		t[k] = v
+	end
+	local function noop() end
+	stub(sdfunc, "save", noop)
+	stub(dpf, "saveJson", noop)
+	for _, k in ipairs(UNLOCK_SIDE_EFFECTS) do
+		stub(UnlockManager, k, noop)
+	end
+	local grab = UnlockManager.grabSaveValue
+	stub(UnlockManager, "grabSaveValue", function(key, ...)
+		if key == "era_unlock_start" then
+			return false
+		end
+		return grab(key, ...)
+	end)
+	savedata.seenCredits = true
+
+	local ok, err = pcall(fn)
+	for i = #saved, 1, -1 do
+		local s = saved[i]
+		s[1][s[2]] = s[3]
+	end
+	restoreInto(savedata, snapshot)
+	if not ok then
+		error(err, 0)
+	end
+end
+
+-- Runs the game's own goToResults, which the replay skipped, so the score
+-- screen can be exported after the last frame.
+function Player:enterResults()
+	local ex = self.export
+	local g = self.state
+	if ex.resultsLength <= 0 or not self.resultsArgs or cs ~= g then
+		return false
+	end
+	g.results = false
+	local args = self.resultsArgs
+	withoutSideEffects(function()
+		self.realGoToResults(g, unpack(args, 1, args.n))
+	end)
+	if cs == g or cs.name ~= "Results" then
+		return false
+	end
+	local rs = cs
+	self.resultsState = rs
+	rs.goToHidden = false
+	rs.changeToHidden = function() end
+	self.cursor = nil
+	-- without a fade, goToResults stops the song
+	local seg = ex.songSegments[#ex.songSegments]
+	if seg and not seg.tEnd and not (rs.source and rs.source.source) then
+		seg.tEnd = self.pos
+	end
+	ex.resultsStart = self.pos
+	ex.resultsEnd = self.pos + ex.resultsLength
+	return true
+end
+
+function Player:resultsStep(t)
+	local rs = self.resultsState
+	local mouseUpdate = rawget(mouse, "update")
+	-- off screen, so no menu option is hovered
+	mouse.update = function(m)
+		m.rx, m.ry, m.pressed, m.syInteger = -1000, -1000, 0, 0
+	end
+	maininput.pressed, maininput.released, maininput.down = noInput, noInput, noInput
+	self.stepT = t
+	local ok, err = pcall(baseUpdate, rs, (t - self.pos) * 60)
+	maininput.pressed, maininput.released, maininput.down = nil, nil, nil
+	mouse.update = mouseUpdate
+	if cs == rs then
+		self:flushSounds()
+		self:logSongVolume()
+	end
+	self.stepT = nil
+	self.pos = t
+	self.clock = t
+	if not ok then
+		error(err, 0)
+	end
+end
+
+-- Back to the Game state, at the end of the replay.
+function Player:leaveResults()
+	local rs = self.resultsState
+	self.resultsState = nil
+	rs:leave()
+	em.clear()
+	self:spawn()
+	self.seekTarget = self.total
 end
 
 function Player:exportUpdate()
@@ -898,26 +1087,34 @@ function Player:exportUpdate()
 	end
 
 	local t
-	if ex.exact then
-		-- frame 0 is the level start, then one per recorded frame
-		if ex.n > 0 then
-			if self.idx > #self.frames then
-				ex.ending = true
-				return
+	if not ex.resultsEnd then
+		if ex.exact then
+			-- frame 0 is the level start, then one per recorded frame
+			if ex.n == 0 then
+				t = self.pos
+			elseif self.idx <= #self.frames then
+				self:advanceTo(self.frames[self.idx].t, nil, 1)
+				t = self.pos
 			end
-			self:advanceTo(self.frames[self.idx].t, nil, 1)
+		elseif (ex.n - 1) / ex.fps < self.total then
+			t = ex.n / ex.fps
+			self:advanceTo(t)
 		end
-		t = self.pos
-	else
-		if (ex.n - 1) / ex.fps >= self.total then
+		if not t and not self:enterResults() then
 			ex.ending = true
 			return
 		end
-		t = ex.n / ex.fps
-		self:advanceTo(t)
+	end
+	if ex.resultsEnd then
+		t = ex.exact and ex.times[ex.n] + 1 / ex.fps or ex.n / ex.fps
+		if t > ex.resultsEnd + 1e-6 or cs ~= self.resultsState then
+			ex.ending = true
+			return
+		end
+		self:resultsStep(t)
 	end
 	ex.times[ex.n + 1] = t
-	if cfg.exportInterpolate and not ex.exact then
+	if ex.interpolate and not ex.resultsEnd then
 		self:interpolatedStep(t)
 	end
 	self.clock = t
@@ -928,11 +1125,11 @@ end
 -- ffmpeg's concat demuxer ignores the last entry's duration unless the file is
 -- listed again after it. Each PNG is opened by the image2 demuxer, which rounds
 -- timestamps to its framerate (25 by default), hence `option framerate`.
-function Player:writeFrameList()
+function Player:writeFrameList(lastDur)
 	local ex = self.export
 	local lines = { "ffconcat version 1.0" }
 	for i = 1, ex.sent do
-		local d = (ex.times[i + 1] or ex.times[i] + 1 / 60) - ex.times[i]
+		local d = (ex.times[i + 1] or ex.times[i] + lastDur) - ex.times[i]
 		lines[#lines + 1] = string.format("file '%06d.png'\noption framerate 1000\nduration %.6f", i - 1, d)
 	end
 	lines[#lines + 1] = string.format("file '%06d.png'\noption framerate 1000\n", ex.sent - 1)
@@ -980,7 +1177,8 @@ function Player:logSong()
 		local tp = src:findTimingPointByBeat(beat)
 		seg.offsets[#seg.offsets + 1] = self.stepT - (tp.time + (beat - tp.beat) * 60 / tp.bpm) / (cs.rateMod or 1)
 	end
-	if seg and not seg.tEnd and (not beat or cs.paused) then
+	-- no beat isn't enough: showResults' grow transition skips GameManager's update with the song still playing
+	if seg and not seg.tEnd and (cs.paused or not (src and src.source)) then
 		seg.tEnd = self.stepT
 	end
 	ex.lastStepT = self.stepT
@@ -1062,8 +1260,9 @@ function Player:writeMuxHint()
 	local ex = self.export
 	local length
 	if ex.exact then
-		self:writeFrameList()
-		length = ex.times[ex.sent] + 1 / 60 - ex.times[1]
+		local lastDur = ex.resultsEnd and 1 / ex.fps or 1 / 60
+		self:writeFrameList(lastDur)
+		length = ex.times[ex.sent] + lastDur - ex.times[1]
 	else
 		length = ex.sent / ex.fps
 	end
@@ -1112,6 +1311,8 @@ function Player:writeMuxHint()
 				lines[#lines + 1] = string.format("%.6f volume@song volume %.4f;", volumes[i].t, volumes[i].volume)
 			end
 			love.filesystem.write(ex.dir .. "/songvolume.txt", table.concat(lines, "\n") .. "\n")
+			-- once the first segment ends, frames come out without timestamps, which asendcmd skips
+			filters[#filters + 1] = "asetpts=N/SR/TB"
 			filters[#filters + 1] = "asendcmd=f=songvolume.txt"
 		end
 		filters[#filters + 1] = string.format("volume@song=%.4f", volumes[1] and volumes[1].volume or 1)
@@ -1130,7 +1331,7 @@ function Player:writeMuxHint()
 		video,
 		audio,
 		ex.exact and "-fps_mode vfr " or "",
-		ex.scale, ex.scale, pixFmt, math.floor(cfg.exportCrf or 12))
+		ex.scale, ex.scale, pixFmt, ex.crf)
 	love.filesystem.write(ex.dir .. "/ffmpeg.txt", cmd)
 end
 
@@ -1209,7 +1410,7 @@ function Player:drawOverlay()
 		local mx = love.mouse.getX()
 		shownPos = math.max(0, math.min(1, (mx - x) / w)) * self.total
 	end
-	local frac = self.total > 0 and shownPos / self.total or 0
+	local frac = self.total > 0 and math.min(1, shownPos / self.total) or 0
 
 	love.graphics.setColor(0, 0, 0, 0.6)
 	love.graphics.rectangle("fill", x - 4, y - 44, w + 8, h + 48)
@@ -1221,8 +1422,13 @@ function Player:drawOverlay()
 	local status
 	if self.export then
 		local ex = self.export
-		status = string.format("EXPORTING %s  frame %d  %s / %s", ex.exact and "exact" or ex.fps .. " fps", ex.sent,
-			fmtTime(self.pos), fmtTime(self.total))
+		local progress
+		if ex.resultsEnd then
+			progress = string.format("score screen %.1f / %.1fs", self.pos - ex.resultsStart, ex.resultsLength)
+		else
+			progress = fmtTime(self.pos) .. " / " .. fmtTime(self.total)
+		end
+		status = string.format("EXPORTING %s  frame %d  %s", ex.exact and "exact" or ex.fps .. " fps", ex.sent, progress)
 	else
 		status = string.format("REPLAY  %s / %s  x%g%s%s", fmtTime(shownPos), fmtTime(self.total), self.speed,
 			self.paused and "  [paused]" or "", self.seekTarget and "  [seeking]" or "")
@@ -1245,6 +1451,14 @@ function Player:drawOverlay()
 end
 
 function Player:keypressed(key)
+	if self.exportDialog then
+		if key == "escape" then
+			self.exportDialog = false
+			return true
+		end
+		-- the rest are for imgui
+		return false
+	end
 	if self.export then
 		if key == "escape" then
 			self:stopExport()
@@ -1280,11 +1494,55 @@ function Player:keypressed(key)
 		self.showOverlay = not self.showOverlay
 	elseif key == "f7" then
 		R.message = nil
-		self:startExport()
+		self:setPaused(true)
+		if project.useImgui then
+			self.exportDialog = true
+		else
+			self:startExport(R.exportOpts)
+		end
 	else
 		return false
 	end
 	return true
+end
+
+-- imgui, so it has to run between love.update's NewFrame and love.draw's Render.
+function Player:drawExportDialog()
+	local o = R.exportOpts
+	local scale = imgui.canvasScale or 1
+	imgui.SetNextWindowPos(imgui.ImVec2_Float(project.res.x * scale / 2, project.res.y * scale / 2),
+		imgui.ImGuiCond_Always, imgui.ImVec2_Float(0.5, 0.5))
+	local flags = bit.bor(imgui.ImGuiWindowFlags_AlwaysAutoResize, imgui.ImGuiWindowFlags_NoCollapse,
+		imgui.ImGuiWindowFlags_NoSavedSettings, imgui.ImGuiWindowFlags_NoMove)
+	imgui.Begin("Export replay", nil, flags)
+
+	o.exact = helpers.InputBool("Exact (one PNG per recorded frame)", o.exact)
+	imgui.SetItemTooltip("Exports exactly the frames the play ran at, each with its real duration, instead of a fixed framerate. ffmpeg.txt then builds a variable-framerate video from frames.txt.")
+	o.fps = math.max(1, helpers.InputInt("Framerate", o.fps))
+	imgui.SetItemTooltip("In exact mode, only the score screen uses this.")
+	imgui.BeginDisabled(o.exact)
+	o.interpolate = helpers.InputBool("Interpolate between recorded frames", o.interpolate)
+	imgui.SetItemTooltip("Adds simulation steps at video frame times that fall between recorded frames. Smoother when exporting above the framerate the play was recorded at, but the extra steps change when notes are judged, so the result can differ from the original play.")
+	imgui.EndDisabled()
+	o.resultsLength = math.max(0, helpers.InputFloat("Score screen seconds", o.resultsLength))
+	imgui.SetItemTooltip("How long to keep exporting after the level ends, showing the results screen. 0 stops at the last frame of the level.")
+
+	imgui.SeparatorText("ffmpeg.txt")
+	o.scale = math.max(1, helpers.InputInt("Video upscale", o.scale))
+	imgui.SetItemTooltip("PNGs are always 600x360. ffmpeg.txt scales the video up by this factor with nearest-neighbour, keeping pixels sharp. Even factors encode as yuv420p; odd ones as yuv444p, since 4:2:0 would fringe colour edges, but some players (Firefox, many phones) can't play 4:4:4.")
+	o.crf = math.max(0, math.min(51, helpers.InputInt("Video crf", o.crf)))
+	imgui.SetItemTooltip("x264 quality; lower is better and bigger, 0 is lossless. x264's default of 23 rings visibly around hard pixel edges.")
+
+	imgui.Separator()
+	o.threads = math.max(1, helpers.InputInt("Encoder threads", o.threads))
+	if imgui.Button("Export") then
+		self:startExport(o)
+	end
+	imgui.SameLine()
+	if imgui.Button("Cancel") then
+		self.exportDialog = false
+	end
+	imgui.End()
 end
 
 -- --- love callbacks ----------------------------------------------------------
@@ -1302,14 +1560,19 @@ function love.update(d)
 
 	baseLoveUpdate(d)
 
+	local p = R.player
+	if p and p.exportDialog and p:owns(cs) then
+		p:drawExportDialog()
+	end
+
 	if rec and cs ~= rec.state then
 		if rec.started and rec.state.results and not rec.broken then
 			saveRecording(rec)
 		end
 		rec = nil
 	end
-	local p = R.player
-	if p and cs ~= p.state and R.player == p then
+	p = R.player
+	if p and not p:owns(cs) then
 		p:cleanup()
 		R.message = nil
 	end
@@ -1319,7 +1582,7 @@ local baseLoveDraw = love.draw
 function love.draw()
 	baseLoveDraw()
 	local p = R.player
-	if p and cs == p.state then
+	if p and p:owns(cs) then
 		if p.export and p.export.capturePending then
 			p:capture()
 		end
@@ -1336,7 +1599,7 @@ end
 local baseKeypressed = love.keypressed
 function love.keypressed(key, ...)
 	local p = R.player
-	if p and cs == p.state then
+	if p and p:owns(cs) then
 		if p:keypressed(key) then
 			return
 		end
@@ -1353,7 +1616,7 @@ end
 local baseMousepressed = love.mousepressed
 function love.mousepressed(x, y, button, ...)
 	local p = R.player
-	if p and cs == p.state and button == 1 and not p.export then
+	if p and cs == p.state and button == 1 and not p.export and not p.exportDialog then
 		local bx, by, bw, bh = barRect()
 		if x >= bx and x <= bx + bw and y >= by - 6 and y <= by + bh + 6 then
 			p.dragging = true

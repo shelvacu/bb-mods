@@ -10,6 +10,9 @@ b() { nix build --no-link --print-out-paths --inputs-from "$DISS" "$@" | tail -1
 RUNNER=$(nix build --no-link --print-out-paths --impure --expr \
   "(builtins.getFlake \"$DISS\").packages.x86_64-linux.beatblock-runner.override { withSteam = false; }")
 LOVE=$(sed -n 's/^declare -- LOVE_BIN="\(.*\)"/\1/p' "$RUNNER/bin/beatblock")
+# cimgui-love; without it the game disables imgui
+LUAP=$(sed -n 's/^declare -- DEFAULT_LUA_PATH="\(.*\)"/\1/p' "$RUNNER/bin/beatblock")
+LUACP=$(sed -n 's/^declare -- DEFAULT_LUA_CPATH="\(.*\)"/\1/p' "$RUNNER/bin/beatblock")
 LOVELY=$(b nixpkgs#lovely-injector)
 MESA=$(b nixpkgs#mesa); GLVND=$(b nixpkgs#libglvnd); ALSA=$(b nixpkgs#alsa-lib)
 XVFB=$(b nixpkgs#xvfb-run); XDO=$(b nixpkgs#xdotool)
@@ -27,7 +30,7 @@ for m in "$@"; do cp -r "$m" "$MODS/"; done
 cat > "$W/inner.sh" <<IN
 #!/usr/bin/env bash
 cd "$W/game"
-exec env LD_LIBRARY_PATH=$ALSA/lib:$MESA/lib:$GLVND/lib \
+exec env LUA_PATH="$LUAP" LUA_CPATH="$LUACP" LD_LIBRARY_PATH=$ALSA/lib:$MESA/lib:$GLVND/lib \
   __GLX_VENDOR_LIBRARY_NAME=mesa __EGL_VENDOR_LIBRARY_FILENAMES=$MESA/share/glvnd/egl_vendor.d/50_mesa.json \
   LIBGL_DRIVERS_PATH=$MESA/lib/dri GALLIUM_DRIVER=llvmpipe \
   LD_PRELOAD=$LOVELY/lib/liblovely.so "$LOVE" --fused -- .

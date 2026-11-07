@@ -40,7 +40,7 @@ Each output frame draws `shuv.canvasShaded` 1:1 (600x360; the game never
 calls `shuv.internal_rescale`) into an export canvas,
 adding chromatic aberration if it's active. That is read back with
 `love.graphics.readbackTexture` and PNG-encoded on worker threads.
-`exportExact` captures the level start and then one frame per recorded
+Exact mode captures the level start and then one frame per recorded
 frame, and writes `frames.txt` (ffconcat with each frame's real duration;
 the last file is listed twice, otherwise its duration is ignored). Every
 entry sets `option framerate 1000`, which needs `-safe 0`: without it image2
@@ -54,15 +54,16 @@ resampling for pitch) into `sfx.wav`, 48 kHz stereo float, exactly the video's
 length.
 The song's position is logged after every export step, converted from the
 beat the step read (lovebpm's timing points, as in `syncAudio`), as an offset
-from the video's timeline. A step that ends paused or without a beat ends a
-segment; the next beat starts a new one (unpausing rewinds the song). Only
+from the video's timeline. A step that ends paused or with the song stopped ends a
+segment (not one without a beat: during showResults' grow transition
+GameManager skips its update but the song plays on); the next beat starts a new one (unpausing rewinds the song). Only
 pauses split: the beat jitters by over 0.1 s for the first ~0.7 s while
 lovebpm syncs to `tell()`, so the median offset is used.
 `ffmpeg.txt` holds a mux command: each segment is an `asplit` branch of the
 song with `atrim` (from the median offset), `asetrate` for rate mods and
 `adelay`; they're mixed, then `volume@song` at the song's starting volume, and
 `amix`ed onto `sfx.wav` (`duration=first`, so no `-shortest`),
-plus a nearest-neighbour `scale` filter for `exportScale`. At odd scales,
+plus a nearest-neighbour `scale` filter for the upscale option. At odd scales,
 4:2:0 chroma blocks straddle game pixels and fringe edges (dark yellow up-left
 of light shapes), so odd scales encode yuv444p and even ones yuv420p. The
 RGB->YUV step uses and tags BT.709 (swscale defaults to untagged BT.601).
@@ -78,15 +79,33 @@ dumps into the first dark pixels to the right/below. Blue's 3*85 = 255 is
 exact, hence yellow. [swscale-ed-clip.patch](swscale-ed-clip.patch) (clip
 before computing the error) fixes it with unchanged gradient dithering.
 x264's default crf 23 rings around hard edges far more than chroma does (max
-error 53/255 vs 8 at `-crf 12 -tune animation`), hence `exportCrf`.
+error 53/255 vs 8 at `-crf 12 -tune animation`), hence the crf option (default 12).
 The rig can't show any of this: its passthrough shaders make 1-bit frames. The song's
 `volume` is logged after every export step; if it changes (Damoclism fades it
 when you die), `songvolume.txt` holds `asendcmd` commands for `volume@song`,
 timed on the video's timeline (the filter sits after `adelay`/`asetrate`).
+The segment mix (ffmpeg 9.0.2) emits frames with no pts once the first
+segment's input ends, and asendcmd ignores those, so `asetpts=N/SR/TB` goes
+before it; the mix starts at 0 and is gapless, so that's the video timeline.
+
+Options come from the F7 dialog (imgui, drawn from the `love.update` wrapper
+after the base update, i.e. between `NewFrame` and `Render`), kept in
+`R.exportOpts` for the session.
+
+The score screen: the instance's `goToResults` override saves its args, and
+after the last frame `enterResults` calls the real one under
+`withoutSideEffects`: `sdfunc.save`, `dpf.saveJson` and UnlockManager's
+mutators are stubbed, `seenCredits`/`era_unlock_start` are faked so Era
+Chimaera doesn't go to Credits, and savedata is snapshotted and restored in
+place. `goToHidden`/`changeToHidden` are disabled afterwards. The Results
+state is stepped at the export fps (also in exact mode) with input neutered
+and the mouse off screen. Without a fade time goToResults stops the song, so
+the open song segment is closed there. When the export ends or is cancelled,
+`leaveResults` respawns the Game and seeks to the end.
 
 ## Known issues
 
-- `exportInterpolate` adds extra judged steps, so results diverge
+- Interpolation adds extra judged steps, so results diverge
   (79/9/562 became 76/15/565 in testing). It is off by default.
 - Marathon plays aren't recorded.
 - OpenAL's mono panning isn't reproduced in `sfx.wav`.

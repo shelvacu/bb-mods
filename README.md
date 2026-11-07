@@ -50,7 +50,7 @@ enabled state are kept. Other arguments go to the dissection's runner.
 | `play-history` | Writes one JSON file per finished play into `savedata/vacu-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
 | `ingame-fps` | Appends an FPS readout to the in-game accuracy/miss counter. |
 | `json-error-paths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
-| `replay` | Records the input of every finished play into `savedata/vacu-replays/`, then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback exports PNG frames at a configurable framerate and scale. See below. |
+| `replay` | Records the input of every finished play into `savedata/vacu-replays/`, then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
 
 `crank-window` is the only one that's more than a nudge — it needs SDL FFI to
 move the window, and it rewrites how `lib/mouse.lua` turns a pointer position
@@ -76,10 +76,12 @@ overlay, Esc back to where the play came from. Click or drag the bar to seek.
 Seeking backwards restarts the level and fast-forwards silently, so it takes a
 moment on long charts.
 
-Export writes `NNNNNN.png` into `savedata/vacu-replays/<replay>-<fps>fps/`,
+F7 opens a dialog with the export options; they're remembered until the game
+closes. Export writes `NNNNNN.png` into `savedata/vacu-replays/<replay>-<fps>fps/`,
 captured from the game's own 600x360 canvas (before it is scaled to the
-window) and scaled up by the configured integer factor, without the overlay or
-cursor. Frame *n* shows the state at `n/fps` seconds after the level started.
+window), without the overlay. After the level, it keeps exporting the score
+screen for the chosen number of seconds (default 10; 0 to skip). Saving the
+score, play history and unlocks are suppressed for that. Frame *n* shows the state at `n/fps` seconds after the level started.
 By default that is the last recorded frame at or before that time, so
 exporting above the framerate the play was recorded at repeats frames. The
 "interpolate" option instead adds simulation steps at the in-between times,
