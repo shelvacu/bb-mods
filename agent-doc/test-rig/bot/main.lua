@@ -17,6 +17,9 @@ local lastClick = 0
 -- pause at this beat, resume 150 frames later
 local PAUSE = tonumber(os.getenv("BOT_PAUSE") or "")
 local paused, pressNext
+-- "quit" (pause, then quit) or "restart" (restart key, then quit the new play) at this beat
+local END, END_BEAT = os.getenv("BOT_END"), tonumber(os.getenv("BOT_END_BEAT") or "20")
+local ended, watchPath
 
 -- fades the song to 0 over 40 beats from this beat, like Damoclism's death
 local SONGFADE = tonumber(os.getenv("BOT_SONGFADE") or "")
@@ -79,6 +82,8 @@ function love.update(d)
 		return
 	end
 	if phase == "boot" and frame > 120 then
+		-- the menu's first-launch popup would otherwise sit over everything after a quit
+		savedata.seenIntroPopups = true
 		cLevel = LEVEL
 		returnData = { state = "Menu", vars = {} }
 		if cs.leave then cs:leave() end
@@ -100,13 +105,26 @@ function love.update(d)
 			L("resuming; paused", cs.paused)
 			pressNext = "back"
 		end
+		if END and not ended and cs.name == "Game" and cs.cBeat and cs.cBeat >= END_BEAT then
+			ended = frame
+			L(END, "at beat", cs.cBeat)
+			pressNext = END == "quit" and "pause" or "restart"
+		elseif END == "quit" and ended and frame == ended + 60 then
+			cs:quitLevel()
+		elseif END == "restart" and ended and not watchPath and R.lastSaved then
+			watchPath = R.lastSaved
+		elseif END == "restart" and watchPath and cs.name == "Game" and not cs.startPending then
+			cs:quitLevel()
+		end
 		if phaseFrame % 600 == 0 and cs.name == "Game" then L("playing beat", cs.cBeat, "misses", cs.misses, "hits", cs.hits) end
-		if cs.name == "Results" then
-			L("results; saved", R.lastSaved, love.filesystem.getInfo(R.lastSaved or "x") and love.filesystem.getInfo(R.lastSaved).size)
+		if cs.name == "Results" or (END and ended and cs.name ~= "Game" and R.lastSaved) then
+			L(cs.name, "saved", watchPath, R.lastSaved)
 			setPhase("toWatch")
 		end
 	elseif phase == "toWatch" and phaseFrame > 60 then
-		love.keypressed("f6")
+		-- a finished play is saved after the Results state starts
+		local path = watchPath or R.lastSaved
+		R.queue = function() R.watchFile(path) end
 		setPhase("watch")
 	elseif phase == "watch" and p and p.started then
 		if not p.loggedFrames then

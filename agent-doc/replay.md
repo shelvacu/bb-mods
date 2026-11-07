@@ -15,6 +15,12 @@ varint is
 
 Changing any of this means bumping the magic.
 
+The header's `ending` is `results`, `restart` or `quit` (missing before
+2026-11-07, when only finished plays were saved). A recording is finished when
+its Game state is left: in the `Gamestate:init` wrapper for a restart (the new
+Game is already `cs`), otherwise in the `love.update` wrapper. The last frame
+of a cut-short play isn't desync-checked, like a finished one's.
+
 ## Playback
 
 - The RNG is seeded at Game init, then reseeded with seed+1 at level start.

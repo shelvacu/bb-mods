@@ -50,7 +50,7 @@ enabled state are kept. Other arguments go to the dissection's runner.
 | `play-history` | Writes one JSON file per finished play into `savedata/vacu-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
 | `ingame-fps` | Appends an FPS readout to the in-game accuracy/miss counter. |
 | `json-error-paths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
-| `replay` | Records the input of every finished play into `savedata/vacu-replays/`, then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
+| `replay` | Records the input of every play into `savedata/vacu-replays/` (quit and restarted ones get `-quit`/`-restart` in the name, and can be turned off), then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
 
 `crank-window` is the only one that's more than a nudge — it needs SDL FFI to
 move the window, and it rewrites how `lib/mouse.lua` turns a pointer position
@@ -65,7 +65,8 @@ than the mouse covers every input mode (mouse, circle snap, controller, crank)
 and includes the per-frame angle cap. Replay feeds those back through the same
 update calls, with the RNG seeded the same way, so judgements match the
 original play; the overlay says so (or shows `DESYNC`) when playback reaches
-the end. Pauses are recorded and replayed too. The judgement-relevant settings
+the end. Pauses are recorded and replayed too. A quit or restarted play ends
+where it was cut short (paused, if it was quit from the pause menu). The judgement-relevant settings
 (accessibility, input offset, costume, ...) are stored and swapped in while
 the replay runs. Delta-encoded and zlib'd, a play costs about 8 bytes per
 frame, so ~30KB for two minutes at 30fps.

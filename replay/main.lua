@@ -260,7 +260,7 @@ local function slug(s)
 	return s:sub(1, 48)
 end
 
-local function saveRecording(r)
+local function saveRecording(r, ending)
 	local g = r.state
 	local duration = 0
 	for _, f in ipairs(r.frames) do
@@ -278,6 +278,7 @@ local function saveRecording(r)
 		seed = r.seed,
 		settings = r.settings,
 		recordedAt = os.time(),
+		ending = ending,
 		frames = #r.frames,
 		duration = duration,
 		result = {
@@ -290,13 +291,26 @@ local function saveRecording(r)
 	}
 	local blob = love.data.compress("string", "zlib", encodeFrames(r.frames), 9)
 	love.filesystem.createDirectory(DIR)
-	local path = DIR .. "/" .. header.recordedAt .. "-" .. slug(metadata.songName) .. ".bbreplay"
+	local path = DIR .. "/" .. header.recordedAt .. "-" .. slug(metadata.songName)
+		.. (ending == "results" and "" or "-" .. ending) .. ".bbreplay"
 	local headerJson = json.encode(header)
 	if love.filesystem.write(path, MAGIC .. #headerJson .. "\n" .. headerJson .. blob) then
 		R.lastSaved = path
 		log("saved replay " .. path .. " (" .. #r.frames .. " frames, " .. #blob .. " bytes)")
 	else
 		log("failed to write replay " .. path, "warning")
+	end
+end
+
+-- Once the play's Game state has been left: for the results screen, a restart
+-- (the new Game is already cs) or anything else.
+local function finishRecording(r)
+	if not r.started or r.broken or #r.frames == 0 then
+		return
+	end
+	local ending = r.state.results and "results" or cs.name == "Game" and "restart" or "quit"
+	if ending == "results" or cfg.saveUnfinished ~= false then
+		saveRecording(r, ending)
 	end
 end
 
@@ -563,10 +577,11 @@ function Player:step(f, synthetic)
 		error(err, 0)
 	end
 
-	-- The original's goToResults cleared the entities partway through its last
-	-- frame, so the player never consumed that frame's angle.
+	-- The original's goToResults (or quit, or restart) cleared the entities
+	-- partway through its last frame, so the player never consumed that frame's angle.
 	if not synthetic then
-		if not self.reachedResults and (self.bi ~= #f.beats or self.ti ~= #f.taps or self.ai ~= #f.angles) then
+		local cutShort = self.header.ending ~= "results" and self.idx > #self.frames
+		if not self.reachedResults and not cutShort and (self.bi ~= #f.beats or self.ti ~= #f.taps or self.ai ~= #f.angles) then
 			self.desync = self.desync + 1
 		end
 		self.lastBeat = f.beats[#f.beats] or self.lastBeat
@@ -790,6 +805,9 @@ function Gamestate:init(...)
 		if p and p.state == self then
 			reseed(p.header.seed)
 		else
+			if rec and rec.state ~= self then
+				finishRecording(rec)
+			end
 			rec = nil
 			if cfg.record and not self.marathonData then
 				local level, variant = ...
@@ -1566,9 +1584,7 @@ function love.update(d)
 	end
 
 	if rec and cs ~= rec.state then
-		if rec.started and rec.state.results and not rec.broken then
-			saveRecording(rec)
-		end
+		finishRecording(rec)
 		rec = nil
 	end
 	p = R.player
