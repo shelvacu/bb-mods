@@ -10,6 +10,7 @@
 		"exportExact": false,
 		"exportFps": 60,
 		"exportScale": 3,
+		"exportCrf": 12,
 		"exportInterpolate": false,
 		"exportThreads": 4
 	}

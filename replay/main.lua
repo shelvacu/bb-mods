@@ -1124,11 +1124,11 @@ function Player:writeMuxHint()
 	-- 4:2:0 chroma blocks straddle game pixels at odd scales, fringing edges
 	local pixFmt = ex.scale % 2 == 0 and "yuv420p" or "yuv444p"
 	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s-vf 'scale=iw*%d:ih*%d:flags=neighbor,scale=out_color_matrix=bt709,format=%s' "
-		.. "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 out.mp4\n",
+		.. "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -tune animation -crf %d out.mp4\n",
 		video,
 		audio,
 		ex.exact and "-fps_mode vfr " or "",
-		ex.scale, ex.scale, pixFmt)
+		ex.scale, ex.scale, pixFmt, math.floor(cfg.exportCrf or 12))
 	love.filesystem.write(ex.dir .. "/ffmpeg.txt", cmd)
 end
 
