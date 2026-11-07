@@ -9,6 +9,21 @@ local VARIANT = os.getenv("BOT_VARIANT") or "easy"
 local phase, frame, phaseFrame = "boot", 0, 0
 local function setPhase(p) phase = p; phaseFrame = 0; L("phase", p) end
 local lastClick = 0
+-- pause at this beat, resume 150 frames later
+local PAUSE = tonumber(os.getenv("BOT_PAUSE") or "")
+local paused, pressNext
+
+-- fades the song to 0 over 40 beats from this beat, like Damoclism's death
+local SONGFADE = tonumber(os.getenv("BOT_SONGFADE") or "")
+if SONGFADE then
+	local baseGsUpdate = Gamestate.update
+	function Gamestate:update(dt)
+		baseGsUpdate(self, dt)
+		if self == cs and cs.name == "Game" and cs.source and cs.cBeat and cs.cBeat >= SONGFADE then
+			cs.source:setVolume(math.max(0, 0.7 * (1 - (cs.cBeat - SONGFADE) / 40)))
+		end
+	end
+end
 local rng = love.math.newRandomGenerator(1234)
 
 local function aim()
@@ -43,7 +58,14 @@ local base = love.update
 function love.update(d)
 	frame = frame + 1
 	phaseFrame = phaseFrame + 1
+	-- keys don't reach the window without a WM
+	local press = pressNext
+	pressNext = nil
+	if press then
+		maininput.pressed = function(_, name) return name == press end
+	end
 	base(d)
+	if press then maininput.pressed = nil end
 	local R = VacuReplay
 	local p = R.player
 	if phase == "boot" and frame > 120 then
@@ -60,6 +82,14 @@ function love.update(d)
 		setPhase("play")
 	elseif phase == "play" then
 		if cs.name == "Game" and not cs.startPending then aim() end
+		if PAUSE and cs.name == "Game" and cs.cBeat and cs.cBeat >= PAUSE and not paused then
+			paused = frame
+			L("pausing at beat", cs.cBeat)
+			pressNext = "pause"
+		elseif paused and frame == paused + 150 then
+			L("resuming; paused", cs.paused)
+			pressNext = "back"
+		end
 		if phaseFrame % 600 == 0 and cs.name == "Game" then L("playing beat", cs.cBeat, "misses", cs.misses, "hits", cs.hits) end
 		if cs.name == "Results" then
 			L("results; saved", R.lastSaved, love.filesystem.getInfo(R.lastSaved or "x") and love.filesystem.getInfo(R.lastSaved).size)

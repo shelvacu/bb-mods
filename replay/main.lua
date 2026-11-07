@@ -530,6 +530,8 @@ function Player:step(f, synthetic)
 	injectMouse()
 	if self.export then
 		self:flushSounds()
+		self:logSong()
+		self:logSongVolume()
 	end
 	self.stepT = nil
 	if not ok then
@@ -686,6 +688,7 @@ function R.beatHook()
 		if b then
 			cs.cBeat = b
 		end
+		p.stepBeat = cs.cBeat
 		p:syncAudio()
 	end
 end
@@ -831,6 +834,9 @@ function Player:startExport()
 		workers = {},
 		sounds = {},
 		pendingOne = {},
+		songVolumes = {},
+		songSegments = {},
+		lastStepT = 0,
 		-- native resolution; ffmpeg.txt does the upscale
 		canvas = love.graphics.newCanvas(shuv.canvasShaded:getDimensions()),
 	}
@@ -911,14 +917,6 @@ function Player:exportUpdate()
 		self:advanceTo(t)
 	end
 	ex.times[ex.n + 1] = t
-	local src = cs.source
-	if not ex.songStart and src and src.source and cs.preloadSoundData then
-		ex.songStart = self.pos - src:getTime() / (cs.rateMod or 1)
-		local path = cLevel .. cs.preloadSoundData.path
-		ex.songFile = (love.filesystem.getRealDirectory(path) or "?") .. "/" .. path
-		ex.sampleRate = cs.soundData and cs.soundData:getSampleRate() or 44100
-		ex.songVolume = src.source:getVolume()
-	end
 	if cfg.exportInterpolate and not ex.exact then
 		self:interpolatedStep(t)
 	end
@@ -957,6 +955,46 @@ function Player:flushSounds()
 	self.export.pendingOne = {}
 	for sound, a in pairs(pending) do
 		te.play(sound, a[1], a[2], a[3], a[4], a[5])
+	end
+end
+
+-- Where the song was playing at each step, from the beat it was read at, as
+-- an offset from the video's timeline. Each stretch between pauses is a
+-- segment; unpausing rewinds the song.
+function Player:logSong()
+	local ex = self.export
+	local src = cs.source
+	local beat = self.stepBeat
+	self.stepBeat = nil
+	local seg = ex.songSegments[#ex.songSegments]
+	if beat and src and src.source and cs.preloadSoundData then
+		if not ex.songFile then
+			local path = cLevel .. cs.preloadSoundData.path
+			ex.songFile = (love.filesystem.getRealDirectory(path) or "?") .. "/" .. path
+			ex.sampleRate = cs.soundData and cs.soundData:getSampleRate() or 44100
+		end
+		if not seg or seg.tEnd then
+			seg = { tStart = ex.lastStepT, offsets = {} }
+			ex.songSegments[#ex.songSegments + 1] = seg
+		end
+		local tp = src:findTimingPointByBeat(beat)
+		seg.offsets[#seg.offsets + 1] = self.stepT - (tp.time + (beat - tp.beat) * 60 / tp.bpm) / (cs.rateMod or 1)
+	end
+	if seg and not seg.tEnd and (not beat or cs.paused) then
+		seg.tEnd = self.stepT
+	end
+	ex.lastStepT = self.stepT
+end
+
+-- Levels can change it mid-play (Damoclism fades it out when you die).
+function Player:logSongVolume()
+	local src = cs.source
+	if not (src and src.source) then
+		return
+	end
+	local v = self.export.songVolumes
+	if not v[#v] or v[#v].volume ~= src.volume then
+		v[#v + 1] = { t = self.stepT, volume = src.volume }
 	end
 end
 
@@ -1020,8 +1058,6 @@ function Player:writeSfx(length)
 	love.filesystem.write(ex.dir .. "/sfx.wav", header .. ffi.string(mix, bytes))
 end
 
--- The video starts at level start, the song somewhere after that. Pausing
--- mid-play restarts the song, which this doesn't account for.
 function Player:writeMuxHint()
 	local ex = self.export
 	local length
@@ -1035,20 +1071,53 @@ function Player:writeMuxHint()
 
 	local video = ex.exact and "-f concat -safe 0 -i frames.txt" or string.format("-framerate %d -i '%%06d.png'", ex.fps)
 	local audio
-	if ex.songStart then
+	if ex.songFile and #ex.songSegments > 0 then
 		local rate = self.header.rateMod or 1
+		local segs = ex.songSegments
+		local parts = { string.format("[2:a]asplit=%d", #segs) }
+		for i = 1, #segs do
+			parts[1] = parts[1] .. "[s" .. i .. "]"
+		end
+		local prevEnd = 0
+		for i, seg in ipairs(segs) do
+			table.sort(seg.offsets)
+			local offset = seg.offsets[math.ceil(#seg.offsets / 2)]
+			local vStart = math.max(offset, seg.tStart, prevEnd)
+			prevEnd = seg.tEnd or math.huge
+			local trim = string.format("atrim=start=%.6f", (vStart - offset) * rate)
+			if seg.tEnd then
+				trim = trim .. string.format(":duration=%.6f", math.max(0, seg.tEnd - vStart) * rate)
+			end
+			local chain = { trim, "asetpts=PTS-STARTPTS" }
+			if rate ~= 1 then
+				chain[#chain + 1] = string.format("asetrate=%d,aresample=%d", round(ex.sampleRate * rate), ex.sampleRate)
+			end
+			chain[#chain + 1] = string.format("adelay=%d:all=1", round(vStart * 1000))
+			parts[#parts + 1] = string.format("[s%d]%s[p%d]", i, table.concat(chain, ","), i)
+		end
 		local filters = {}
-		if ex.songStart > 0 then
-			filters[#filters + 1] = string.format("adelay=%d:all=1", round(ex.songStart * 1000))
+		local mixIn = ""
+		for i = 1, #segs do
+			mixIn = mixIn .. "[p" .. i .. "]"
 		end
-		if rate ~= 1 then
-			filters[#filters + 1] = string.format("asetrate=%d,aresample=%d", round(ex.sampleRate * rate), ex.sampleRate)
+		if #segs > 1 then
+			filters[1] = string.format("amix=inputs=%d:duration=longest:normalize=0", #segs)
+		else
+			filters[1] = "anull"
 		end
-		filters[#filters + 1] = string.format("volume=%.4f", ex.songVolume or 1)
-		audio = string.format("%s-i '%s' -filter_complex '[2:a]%s[m];[1:a][m]amix=inputs=2:duration=first:normalize=0[a]' -map 0:v -map '[a]'",
-			ex.songStart < 0 and string.format("-ss %.3f ", -ex.songStart) or "",
-			ex.songFile,
-			table.concat(filters, ","))
+		local volumes = ex.songVolumes
+		if #volumes > 1 then
+			local lines = {}
+			for i = 2, #volumes do
+				lines[#lines + 1] = string.format("%.6f volume@song volume %.4f;", volumes[i].t, volumes[i].volume)
+			end
+			love.filesystem.write(ex.dir .. "/songvolume.txt", table.concat(lines, "\n") .. "\n")
+			filters[#filters + 1] = "asendcmd=f=songvolume.txt"
+		end
+		filters[#filters + 1] = string.format("volume@song=%.4f", volumes[1] and volumes[1].volume or 1)
+		parts[#parts + 1] = mixIn .. table.concat(filters, ",") .. "[m]"
+		parts[#parts + 1] = "[1:a][m]amix=inputs=2:duration=first:normalize=0[a]"
+		audio = string.format("-i '%s' -filter_complex '%s' -map 0:v -map '[a]'", ex.songFile, table.concat(parts, ";"))
 	else
 		audio = "-map 0:v -map 1:a"
 	end

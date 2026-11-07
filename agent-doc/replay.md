@@ -52,18 +52,25 @@ te's tag levels applied (volume clamped to 1 like `Source:setVolume`).
 original play had one step per update. At the end they're mixed (linear
 resampling for pitch) into `sfx.wav`, 48 kHz stereo float, exactly the video's
 length.
-`ffmpeg.txt` holds a mux command: the song with `adelay`/`-ss` for its
-offset, `asetrate` for rate mods and `volume` at the source's volume when the
-song started, `amix`ed onto `sfx.wav` (`duration=first`, so no `-shortest`),
-plus a nearest-neighbour `scale` filter for `exportScale`.
+The song's position is logged after every export step, converted from the
+beat the step read (lovebpm's timing points, as in `syncAudio`), as an offset
+from the video's timeline. A step that ends paused or without a beat ends a
+segment; the next beat starts a new one (unpausing rewinds the song). Only
+pauses split: the beat jitters by over 0.1 s for the first ~0.7 s while
+lovebpm syncs to `tell()`, so the median offset is used.
+`ffmpeg.txt` holds a mux command: each segment is an `asplit` branch of the
+song with `atrim` (from the median offset), `asetrate` for rate mods and
+`adelay`; they're mixed, then `volume@song` at the song's starting volume, and
+`amix`ed onto `sfx.wav` (`duration=first`, so no `-shortest`),
+plus a nearest-neighbour `scale` filter for `exportScale`. The song's
+`volume` is logged after every export step; if it changes (Damoclism fades it
+when you die), `songvolume.txt` holds `asendcmd` commands for `volume@song`,
+timed on the video's timeline (the filter sits after `adelay`/`asetrate`).
 
 ## Known issues
 
 - `exportInterpolate` adds extra judged steps, so results diverge
   (79/9/562 became 76/15/565 in testing). It is off by default.
-- After a pause, the audio offset in `ffmpeg.txt` drifts, because unpausing
-  rewinds the song.
 - Marathon plays aren't recorded.
-- Song volume changes mid-level (e.g. Damoclism) aren't in the export, nor is
-  OpenAL's mono panning.
+- OpenAL's mono panning isn't reproduced in `sfx.wav`.
 - Only tested with the passthrough-shader rig ([testing.md](testing.md)).
