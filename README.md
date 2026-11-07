@@ -48,6 +48,7 @@ enabled state are kept. Other arguments go to the dissection's runner.
 | `costume-draw-stick` | Adds `vacuDrawStick` to `costume.json`; set it `false` to hide that costume's paddle handle. Defaults to vanilla behaviour. |
 | `deco-id-missing` | Decos and textdecos saved with a blank `id` never render. Gives them the id `ID_MISSING` once, as part of the level-format upgrade chain. |
 | `play-history` | Writes one JSON file per finished play into `savedata/vacu-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
+| `linux-dpi` | On Linux, ignores the display scale factor (e.g. 150% under XWayland), which otherwise renders the game bigger than its window so only the top-left shows. Same as `project.forceDPIScale = true` / `useDPIScale = false`, without editing `project.lua`. |
 | `ingame-fps` | Appends an FPS readout to the in-game accuracy/miss counter. |
 | `json-error-paths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
 | `replay` | Records the input of every play into `savedata/vacu-replays/` (quit and restarted ones get `-quit`/`-restart` in the name, and can be turned off), then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |

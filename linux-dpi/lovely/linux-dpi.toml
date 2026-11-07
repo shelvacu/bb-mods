@@ -1,0 +1,32 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+# The same as setting project.forceDPIScale = true and project.useDPIScale =
+# false, but only on Linux, and still overridable by those.
+[[patches]]
+[patches.pattern]
+target = "conf.lua"
+pattern = "if project.forceDPIScale then"
+position = "before"
+payload = '''
+if jit.os == "Linux" then
+	t.window.usedpiscale = false
+end
+'''
+match_indent = true
+times = 1
+
+# shuv sets the window mode again when the window scale changes.
+[[patches]]
+[patches.pattern]
+target = "lib/shuv.lua"
+pattern = "if project.forceDPIScale then"
+position = "before"
+payload = '''
+if jit.os == "Linux" then
+	flags.usedpiscale = false
+end
+'''
+match_indent = true
+times = 1
