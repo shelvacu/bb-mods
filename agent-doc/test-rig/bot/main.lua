@@ -34,6 +34,39 @@ if SONGFADE then
 end
 local rng = love.math.newRandomGenerator(1234)
 
+-- LadybugManager.gamerMode is `isLevelPassed(...) or cs.isEditor`; nil makes setBoolean events on it error
+local bsLoad = bs.load
+function bs.load(name, ...)
+	local st = bsLoad(name, ...)
+	if name == "Game" and st.isEditor == nil then
+		st.isEditor = false
+	end
+	return st
+end
+local KEYS = os.getenv("BOT_KEYS") == "1"
+local WATCHFRAMES = tonumber(os.getenv("BOT_WATCHFRAMES") or "300")
+local MENU_KEYS = { "menu_left", "menu_right", "menu_up", "menu_down" }
+
+-- logs a hash of this level canvas after each draw with a new cBeat
+local HASHCANVAS = os.getenv("BOT_HASHCANVAS")
+if HASHCANVAS then
+	local bucket
+	local baseDraw = love.draw
+	function love.draw()
+		baseDraw()
+		local c = cs.name == "Game" and cs.vfx and cs.vfx.canvas and cs.vfx.canvas[HASHCANVAS]
+		local b = c and cs.cBeat
+		if b and b ~= bucket then
+			bucket = b
+			local d = c.c:newImageData():getString()
+			local ds = os.getenv("BOT_DECOSHADER") and cs.vfx.decoShaders[os.getenv("BOT_DECOSHADER")]
+			L("canvas", phase, string.format("%.6f", cs.cBeat), ds and string.format("t=%.17g em.paused=%s", ds.time, tostring(em.paused)) or "",
+				#d <= 256 and love.data.encode("string", "hex", d)
+				or love.data.encode("string", "hex", love.data.hash("string", "md5", d)))
+		end
+	end
+end
+
 local function aim()
 	local best
 	for _, v in ipairs(entities) do
@@ -99,7 +132,12 @@ function love.update(d)
 		cs:init(LEVEL, variant)
 		setPhase("play")
 	elseif phase == "play" then
-		if cs.name == "Game" and not cs.startPending then aim() end
+		if cs.name == "Game" and not cs.startPending then
+			aim()
+			if KEYS and not pressNext and frame % 7 == 0 then
+				pressNext = MENU_KEYS[rng:random(#MENU_KEYS)]
+			end
+		end
 		if PAUSE and cs.name == "Game" and cs.cBeat and cs.cBeat >= PAUSE and not paused then
 			paused = frame
 			L("pausing at beat", cs.cBeat)
@@ -143,10 +181,10 @@ function love.update(d)
 			end
 			L("frames", #p.frames, "cursor x", x0, x1, "y", y0, y1)
 		end
-		if phaseFrame == 300 then
+		if phaseFrame == WATCHFRAMES then
 			L("realtime pos", p.pos, "clock", p.clock, "beat", cs.cBeat, "src", cs.source and cs.source:getBeat())
 			p:seek(40)
-		elseif phaseFrame > 300 and not p.seekTarget and not p.sought40 then
+		elseif phaseFrame > WATCHFRAMES and not p.seekTarget and not p.sought40 then
 			p.sought40 = true
 			L("ff to 40 done pos", p.pos, "beat", cs.cBeat)
 			p:seek(10)

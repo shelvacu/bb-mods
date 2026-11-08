@@ -12,9 +12,19 @@ do
 	local newShader = love.graphics.newShader
 	love.graphics.newShader = function(...)
 		local ok, s = false, "forced"
-		if not os.getenv("BOT_ALLSHADERS") then ok, s = pcall(newShader, ...) end
+		local real = os.getenv("BOT_REALSHADERS")
+		if not os.getenv("BOT_ALLSHADERS") then
+			ok, s = pcall(newShader, ...)
+		elseif real and type((...)) == "string" then
+			for pat in real:gmatch("[^|]+") do
+				if (...):find(pat, 1, true) then
+					ok, s = pcall(newShader, ...)
+					break
+				end
+			end
+		end
 		if ok then return s end
-		if s ~= "forced" then print("[BOT] shader fallback: " .. tostring(s):sub(1, 80)) end
+		if s ~= "forced" then print("[BOT] shader fallback: " .. tostring(s):sub(1, os.getenv("BOT_SHADERERRLEN") or 80)) end
 		return newShader("vec4 effect(vec4 c, Image t, vec2 uv, vec2 fc) { return c * Texel(t, uv); }")
 	end
 	local mt = getmetatable(newShader("vec4 effect(vec4 c, Image t, vec2 uv, vec2 fc) { return c * Texel(t, uv); }"))

@@ -32,7 +32,7 @@ cat > "$W/inner.sh" <<IN
 cd "$W/game"
 exec env LUA_PATH="$LUAP" LUA_CPATH="$LUACP" LD_LIBRARY_PATH=$ALSA/lib:$MESA/lib:$GLVND/lib \
   __GLX_VENDOR_LIBRARY_NAME=mesa __EGL_VENDOR_LIBRARY_FILENAMES=$MESA/share/glvnd/egl_vendor.d/50_mesa.json \
-  LIBGL_DRIVERS_PATH=$MESA/lib/dri GALLIUM_DRIVER=llvmpipe \
+  LIBGL_DRIVERS_PATH=$MESA/lib/dri GALLIUM_DRIVER=${GALLIUM_DRIVER:-llvmpipe} \
   LD_PRELOAD=$LOVELY/lib/liblovely.so "$LOVE" --fused -- .
 IN
 chmod +x "$W/inner.sh"

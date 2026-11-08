@@ -23,6 +23,12 @@ aims at the next block with noise, clicks via `xdotool` at 80% of taps, then
 drives the `replay` player (F6, seeks, F7 then export with `BOT_*` options, Esc) and prints judgement
 totals. It's written for `replay`; adapt the phases for other mods.
 Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EXACT=1`, `BOT_SCALE`, `BOT_RESULTS` (score screen seconds, default 3), `BOT_SONGFADE` (beat), `BOT_PAUSE` (beat), `BOT_END=quit|restart` (at `BOT_END_BEAT`, default 20; watches that cut-short play), `BOT_COSTUME` (costume name), `BOT_TAMPER=1` (adds a file to the level before watching, so the replay should report the level differs),
+`BOT_KEYS=1` (presses a random menu_left/right/up/down every 7 frames while playing),
+`BOT_HASHCANVAS=<vfx canvas id>` (logs that canvas (hex if at most 256 bytes, else an md5) after each draw with a new cBeat; compare the play's lines with an exact export's),
+`BOT_DECOSHADER=<deco shader name>` (adds that deco shader's `time` and `em.paused` to the canvas lines),
+`BOT_WATCHFRAMES` (realtime watching before the seeks, default 300),
+`BOT_REALSHADERS=<a|b|...>` (compile shaders whose code contains any of these strings for real despite the passthrough),
+`GALLIUM_DRIVER` (default llvmpipe),
 `NOBOT=1`, `BOT_ALLSHADERS=0`.
 
 ## Why it looks like this
@@ -44,5 +50,12 @@ Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EX
   (and with it BBP's UI and replay's export dialog).
 - `cs:init(path, variant)` needs the full manifest variant table
   (with `levelFile`), not just a name.
+- To run a level's own shaders (e.g. GPU-state levels like workshop
+  3784663059, Tetris): put the level in the save dir (`$W/home/.local/share/beatblock/<dir>/`,
+  `BOT_LEVEL=<dir>/`), run `test-rig/cpp-shaders.sh` on its compute-shader-tools
+  `.computeShader/*.glsl` (love validates with glslang's ES profile: no `##`,
+  no filename `#line`), and pass `BOT_REALSHADERS=iTexel`. llvmpipe segfaults
+  on them, so `GALLIUM_DRIVER=softpipe`. Subprocesses from inside the game
+  (`io.popen`) panic, because the shell gets lovely's `LD_PRELOAD` too.
 - `pkill -f <pattern>` kills the tool's own shell if the pattern is in its
   command line; use `kill.sh`.
