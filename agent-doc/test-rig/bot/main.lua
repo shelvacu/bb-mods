@@ -117,6 +117,9 @@ function love.update(d)
 	if phase == "boot" and frame > 120 then
 		-- the menu's first-launch popup would otherwise sit over everything after a quit
 		savedata.seenIntroPopups = true
+		if os.getenv("BOT_CURSORMODE") then
+			savedata.options.game.cursorMode = os.getenv("BOT_CURSORMODE")
+		end
 		if os.getenv("BOT_COSTUME") then
 			savedata.costumes.currentCostume = os.getenv("BOT_COSTUME")
 		end

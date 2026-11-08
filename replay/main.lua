@@ -11,6 +11,7 @@
 VacuReplay = VacuReplay or {}
 local R = VacuReplay
 local cfg = mod.config
+local osCursor = love.filesystem.load(mod.path .. "/oscursor.lua")()
 
 local DIR = "savedata/vacu-replays"
 local MAGIC = "VACUREPLAY3\n"
@@ -581,6 +582,7 @@ local function saveRecording(r, ending)
 		seed = r.seed,
 		settings = r.settings,
 		env = finishEnvironment(r),
+		cursor = r.cursor,
 		recordedAt = os.time(),
 		ending = ending,
 		frames = #r.frames,
@@ -637,6 +639,16 @@ local function recordUpdate(self, dt)
 		if wasPending and not self.startPending then
 			rec.started = true
 			rec.env = captureEnvironment(self)
+			-- otherwise the game hides the OS cursor and draws its own
+			local opts = savedata.options.game
+			if opts.cursorMode == "default" and opts.circleSnap == "disabled" then
+				local ok, c = pcall(osCursor.capture)
+				if ok then
+					rec.cursor = c
+				else
+					log("replay: couldn't capture the OS cursor: " .. tostring(c), "warning")
+				end
+			end
 			rec.rateMod = self.rateMod
 			rec.endPaused = self.paused
 			rec.pendingReal = 0
@@ -776,6 +788,20 @@ function R.watch(data, name)
 		paused = false,
 		showOverlay = true,
 	}, Player)
+
+	local c = header.cursor
+	if c and c.png then
+		local ok, img = pcall(function()
+			local file = love.filesystem.newFileData(love.data.decode("string", "base64", c.png), "cursor.png")
+			return love.graphics.newImage(love.image.newImageData(file))
+		end)
+		if ok then
+			img:setFilter("linear", "linear")
+			p.osCursor = { info = c, image = img, png = love.data.decode("string", "base64", c.png) }
+		else
+			log("replay: bad cursor image: " .. tostring(img), "warning")
+		end
+	end
 
 	if header.env then
 		p.envPending = true
@@ -1418,6 +1444,7 @@ function Player:startExport(opts)
 		pendingOne = {},
 		songVolumes = {},
 		songSegments = {},
+		cursorTrack = {},
 		lastStepT = 0,
 		-- native resolution; ffmpeg.txt does the upscale
 		canvas = love.graphics.newCanvas(shuv.canvasShaded:getDimensions()),
@@ -1862,13 +1889,52 @@ function Player:writeMuxHint()
 	-- love writes few-colour frames as pal8, which swscale's neighbour scaling
 	-- turns into yellow fringes, hence rgb24 first.
 	local pixFmt = ex.scale % 2 == 0 and "yuv420p" or "yuv444p"
-	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s-vf 'format=rgb24,scale=iw*%d:ih*%d:flags=neighbor,scale=out_color_matrix=bt709,format=%s' "
+	local vf = string.format("format=rgb24,scale=iw*%d:ih*%d:flags=neighbor", ex.scale, ex.scale)
+	if self:writeCursorTrack() then
+		vf = vf .. ",sendcmd=f=cursor.txt[g];" .. string.format("movie=cursor.png,format=rgba,scale=%d:%d:flags=lanczos[c];", ex.cursorW, ex.cursorH)
+			.. "[g][c]overlay@cursor=x=-10000:y=-10000:format=rgb"
+	end
+	vf = vf .. ",scale=out_color_matrix=bt709,format=" .. pixFmt
+	local cmd = string.format("ffmpeg %s -i sfx.wav %s %s-vf '%s' "
 		.. "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -tune animation -crf %d out.mp4\n",
 		video,
 		audio,
 		ex.exact and "-fps_mode vfr " or "",
-		ex.scale, ex.scale, pixFmt, ex.crf)
+		vf, ex.crf)
 	love.filesystem.write(ex.dir .. "/ffmpeg.txt", cmd)
+end
+
+-- cursor.png at its recorded size relative to the game, and cursor.txt moving
+-- it (sendcmd, on the video's timeline). False when there's nothing to show.
+function Player:writeCursorTrack()
+	local ex, oc = self.export, self.osCursor
+	if not oc then
+		return false
+	end
+	local info = oc.info
+	local k = ex.scale * info.drawScale / info.gamePx
+	ex.cursorW, ex.cursorH = math.max(1, round(info.width * k)), math.max(1, round(info.height * k))
+	local lines, last, any = {}, nil, false
+	for i = 1, ex.sent do
+		local c = ex.cursorTrack[i]
+		local x, y = -10000, -10000
+		if c then
+			x, y = round(c[1] * ex.scale - info.xhot * k), round(c[2] * ex.scale - info.yhot * k)
+			any = true
+		end
+		local pos = x .. " " .. y
+		if pos ~= last then
+			last = pos
+			local t = ex.exact and ex.times[i] - ex.times[1] or (i - 1) / ex.fps
+			lines[#lines + 1] = string.format("%.6f overlay@cursor x %d, overlay@cursor y %d;", t, x, y)
+		end
+	end
+	if not any then
+		return false
+	end
+	love.filesystem.write(ex.dir .. "/cursor.png", oc.png)
+	love.filesystem.write(ex.dir .. "/cursor.txt", table.concat(lines, "\n") .. "\n")
+	return true
 end
 
 local function readback(canvas)
@@ -1896,7 +1962,12 @@ function Player:capture()
 	end
 	love.graphics.draw(src, 0, 0, 0, w / sw, h / sh)
 	love.graphics.setShader()
-	self:drawCursor(0, 0, w / project.res.x)
+	-- the OS cursor isn't pixelated like the game, so ffmpeg.txt overlays it after upscaling
+	if self.osCursor then
+		ex.cursorTrack[ex.sent + 1] = cfg.showCursor and self.cursor and { self.cursor[1], self.cursor[2] } or false
+	else
+		self:drawCursor(0, 0, w / project.res.x)
+	end
 	love.graphics.pop()
 
 	local path = string.format("%s/%06d.png", ex.dir, ex.sent)
@@ -1907,11 +1978,17 @@ end
 -- `x`, `y` is where the game's 0,0 lands, `k` the scale from game pixels.
 function Player:drawCursor(x, y, k)
 	local c = self.cursor
-	if not (cfg.showCursor and c and sprites.mouse) then
+	if not (cfg.showCursor and c) then
 		return
 	end
 	love.graphics.setColor(1, 1, 1, 1)
-	love.graphics.draw(sprites.mouse, x + c[1] * k, y + c[2] * k, 0, k, k, 1, 1)
+	local oc = self.osCursor
+	if oc then
+		local kc = k * oc.info.drawScale / oc.info.gamePx
+		love.graphics.draw(oc.image, x + c[1] * k, y + c[2] * k, 0, kc, kc, oc.info.xhot, oc.info.yhot)
+	elseif sprites.mouse then
+		love.graphics.draw(sprites.mouse, x + c[1] * k, y + c[2] * k, 0, k, k, 1, 1)
+	end
 end
 
 -- --- overlay & controls ------------------------------------------------------

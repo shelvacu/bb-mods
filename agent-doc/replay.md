@@ -58,6 +58,32 @@ Watching re-hashes the level and compares it, the game, the game version and
 the enabled mods with the session's; differences go in the overlay (orange)
 and the log.
 
+## OS cursor
+
+When the game shows the OS cursor (`cursorMode` "default", circle snap
+off), the header's `cursor` (from 2026-11-08, Linux only, `oscursor.lua`)
+holds the image the OS was drawing, as a base64 PNG with its hotspot, and
+where it came from. It's captured once at level start.
+
+- X11/XWayland: theme and size the way libXcursor picks them:
+  `XCURSOR_THEME`/`XCURSOR_SIZE`, then the X resources (`Xcursor.theme`,
+  `Xcursor.size`, `Xft.dpi * 16 / 72`, read through libX11 by FFI), then the
+  screen's smaller side / 48.
+- Wayland: under KDE, KWin draws the cursor from `kcminputrc` `[Mouse]`
+  `cursorTheme`/`cursorSize` (default breeze_cursors, 24), otherwise
+  `XCURSOR_*`, times the window's display scale (`SDL_GetWindowDisplayScale`).
+  The compositor scales the nearest xcursor size to that, hence `drawScale`.
+- The image is the cursor `default` (SDL3's name), else `left_ptr` (SDL2), in
+  `<icon dir>/<theme>/cursors/`, following `index.theme`'s `Inherits`, and of
+  that file the first image at the nominal size closest to the target, as
+  libXcursor does. Search path: `XCURSOR_PATH`, else `$XDG_DATA_HOME/icons`,
+  `~/.icons`, `$XDG_DATA_DIRS/icons`, `/usr/share/pixmaps`.
+- `gamePx` is window pixels per game pixel (`shuv.scale` times the DPI
+  scale), so the cursor is drawn at `drawScale / gamePx` of its pixels per
+  game pixel.
+
+A replay without it uses `sprites.mouse`.
+
 ## Playback
 
 - The RNG is seeded at Game init, then reseeded with seed+1 at level start.
@@ -79,8 +105,9 @@ and the log.
   - a wrapper on `GameManager:getTapInputs`
 - The recorded cursor is written into `mouse.rx`/`ry` before and after each
   step (circle snap overwrites it inside Player:update). Some level objects
-  follow it, e.g. 3bit's TrumpetGirl. It's drawn with `sprites.mouse` over the
-  live view and into exports (`showCursor`), whatever the cursor mode.
+  follow it, e.g. 3bit's TrumpetGirl. With the header's `cursor` (below) it's
+  drawn with that image, otherwise with `sprites.mouse`, over the live view
+  and into exports (`showCursor`).
 - `SETTINGS` paths are swapped into savedata for the replay. `sdfunc.save`
   is wrapped so the real values are what gets written.
 - Seeking backwards restarts the level and fast-forwards.
@@ -94,6 +121,12 @@ Each output frame draws `shuv.canvasShaded` 1:1 (600x360; the game never
 calls `shuv.internal_rescale`) into an export canvas,
 adding chromatic aberration if it's active. That is read back with
 `love.graphics.readbackTexture` and PNG-encoded on worker threads.
+A recorded OS cursor isn't drawn into the frames, since it isn't pixelated
+like the game: `cursor.png` is the recorded image and `cursor.txt` a
+`sendcmd` script moving `overlay@cursor` (off screen when hidden, and during
+the score screen) on the video's timeline. `ffmpeg.txt` lanczos-scales the
+PNG to `scale * drawScale / gamePx` and overlays it after the
+nearest-neighbour upscale.
 Exact mode captures the level start and then one frame per recorded
 frame, and writes `frames.txt` (ffconcat with each frame's real duration;
 the last file is listed twice, otherwise its duration is ignored). Every
