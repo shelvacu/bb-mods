@@ -3,8 +3,9 @@
 --
 -- A recording is one entry per Game state update after the level has started:
 -- the dt it was given, the real time since the previous entry, and whatever
--- the hooks saw during it (the beat read off the song, the tap input, and the
--- player's final angle). Replay feeds those back through the same update calls,
+-- the hooks saw during it (the beat read off the song, the tap input, the
+-- player's final angle, which maininput queries returned true, and the mouse
+-- buttons/wheel). Replay feeds those back through the same update calls,
 -- so judgements come out the same as the original play.
 
 VacuReplay = VacuReplay or {}
@@ -12,9 +13,11 @@ local R = VacuReplay
 local cfg = mod.config
 
 local DIR = "savedata/vacu-replays"
-local MAGIC = "VACUREPLAY2\n"
--- v1 has no cursor positions
+local MAGIC = "VACUREPLAY3\n"
+-- v2 has no maininput queries or mouse buttons/wheel, v1 no cursor positions
+local MAGIC_V2 = "VACUREPLAY2\n"
 local MAGIC_V1 = "VACUREPLAY1\n"
+local INPUT_KINDS = { "pressed", "released", "down" }
 local BEAT_Q = 1e6
 local ANGLE_Q = 1024
 local MOUSE_Q = 16
@@ -45,15 +48,32 @@ local function putS(buf, n)
 	putU(buf, n >= 0 and n * 2 or -n * 2 - 1)
 end
 
-local function encodeFrames(frames)
+local ffi = require("ffi")
+local dbuf = ffi.new("double[1]")
+
+-- exact, since level shaders' `time` uniform is the sum of the dts
+local function putD(buf, x)
+	dbuf[0] = x
+	buf[#buf + 1] = ffi.string(dbuf, 8)
+end
+
+local function encodeFrames(frames, preDts)
 	local buf = {}
+	putU(buf, #preDts)
+	for _, d in ipairs(preDts) do
+		putD(buf, d)
+	end
 	local pdt, pb1, pb2, pa, pmx, pmy = 0, 0, 0, 0, 0, 0
 	for _, f in ipairs(frames) do
+		local mb = f.mb
+		local hasMb = mb[1] ~= 0 or mb[2] ~= 0 or mb[3] ~= 0 or mb[4] ~= 0
 		putU(buf, #f.beats + #f.taps * 8 + #f.angles * 64
-			+ (f.pause and 512 or 0) + (f.resume and 1024 or 0) + (f.extPause and 2048 or 0))
+			+ (f.pause and 512 or 0) + (f.resume and 1024 or 0) + (f.extPause and 2048 or 0)
+			+ (#f.inputs > 0 and 4096 or 0) + (hasMb and 8192 or 0))
 		putS(buf, f.dtq - pdt)
 		pdt = f.dtq
 		putS(buf, f.rq - f.dtq)
+		putD(buf, f.dt)
 		for _, b in ipairs(f.beats) do
 			putS(buf, b - (2 * pb1 - pb2))
 			pb2, pb1 = pb1, b
@@ -68,12 +88,34 @@ local function encodeFrames(frames)
 		putS(buf, f.mxq - pmx)
 		putS(buf, f.myq - pmy)
 		pmx, pmy = f.mxq, f.myq
+		if #f.inputs > 0 then
+			putU(buf, #f.inputs)
+			for _, c in ipairs(f.inputs) do
+				putU(buf, c)
+			end
+		end
+		if hasMb then
+			for i = 1, 4 do
+				putS(buf, mb[i])
+			end
+		end
 	end
 	return table.concat(buf)
 end
 
-local function decodeFrames(s, count, hasMouse)
+local NO_INPUTS = { pressed = {}, released = {}, down = {} }
+
+-- `inputNames` is nil before v3. Returns the frames and (v3) the pre-start dts.
+local function decodeFrames(s, count, hasMouse, inputNames)
 	local pos = 1
+	local function d()
+		if pos + 7 > #s then
+			error("replay data is truncated")
+		end
+		ffi.copy(dbuf, s:sub(pos, pos + 7), 8)
+		pos = pos + 8
+		return dbuf[0]
+	end
 	local function u()
 		local n, mul = 0, 1
 		while true do
@@ -97,6 +139,13 @@ local function decodeFrames(s, count, hasMouse)
 		return -(n + 1) / 2
 	end
 
+	local preDts
+	if inputNames then
+		preDts = {}
+		for i = 1, u() do
+			preDts[i] = d()
+		end
+	end
 	local frames = {}
 	local pdt, pb1, pb2, pa, mx, my = 0, 0, 0, 0, 0, 0
 	local t = 0
@@ -108,12 +157,15 @@ local function decodeFrames(s, count, hasMouse)
 			angles = {},
 			pause = flags % 1024 >= 512,
 			resume = flags % 2048 >= 1024,
-			extPause = flags >= 2048,
+			extPause = flags % 4096 >= 2048,
 		}
 		pdt = pdt + sv()
 		f.dt = pdt * 60 / US
 		t = t + (pdt + sv()) / US
 		f.t = t
+		if inputNames then
+			f.dt = d()
+		end
 		for _ = 1, flags % 8 do
 			local b = sv() + 2 * pb1 - pb2
 			pb2, pb1 = pb1, b
@@ -130,9 +182,25 @@ local function decodeFrames(s, count, hasMouse)
 			mx, my = mx + sv(), my + sv()
 			f.mx, f.my = mx / MOUSE_Q, my / MOUSE_Q
 		end
+		if inputNames then
+			f.inputs = NO_INPUTS
+			if flags % 8192 >= 4096 then
+				f.inputs = { pressed = {}, released = {}, down = {} }
+				for _ = 1, u() do
+					local c = u()
+					f.inputs[INPUT_KINDS[c % 3 + 1]][inputNames[math.floor(c / 3) + 1]] = true
+				end
+			end
+			f.mb = { 0, 0, 0, 0 }
+			if flags >= 8192 then
+				for j = 1, 4 do
+					f.mb[j] = sv()
+				end
+			end
+		end
 		frames[i] = f
 	end
-	return frames
+	return frames, preDts
 end
 
 -- json.encode chokes on functions and userdata (variants can carry loaded
@@ -156,7 +224,7 @@ end
 
 local function parseReplay(data)
 	local magic = data:sub(1, #MAGIC)
-	if magic ~= MAGIC and magic ~= MAGIC_V1 then
+	if magic ~= MAGIC and magic ~= MAGIC_V2 and magic ~= MAGIC_V1 then
 		return nil, "not a replay file"
 	end
 	-- the game's json.encode puts newlines in, so the header is length-prefixed
@@ -170,13 +238,14 @@ local function parseReplay(data)
 	if not ok then
 		return nil, "bad replay header: " .. tostring(header)
 	end
-	local ok2, frames = pcall(function()
-		return decodeFrames(love.data.decompress("string", "zlib", data:sub(headerEnd + 1)), header.frames, magic == MAGIC)
+	local ok2, frames, preDts = pcall(function()
+		local data = love.data.decompress("string", "zlib", data:sub(headerEnd + 1))
+		return decodeFrames(data, header.frames, magic ~= MAGIC_V1, magic == MAGIC and (header.inputNames or {}) or nil)
 	end)
 	if not ok2 then
 		return nil, "bad replay data: " .. tostring(frames)
 	end
-	return header, frames
+	return header, frames, preDts
 end
 
 -- --- settings that change how a play is judged or drawn ----------------------
@@ -483,7 +552,7 @@ end
 -- --- recording ---------------------------------------------------------------
 
 local function newFrame()
-	return { beats = {}, taps = {}, angles = {} }
+	return { beats = {}, taps = {}, angles = {}, inputs = {}, inputSeen = {} }
 end
 
 local function slug(s)
@@ -502,7 +571,7 @@ local function saveRecording(r, ending)
 	end
 	local metadata = g.level and g.level.metadata or {}
 	local header = {
-		version = 2,
+		version = 3,
 		level = r.level,
 		cLevel = r.cLevel,
 		variant = plain(r.variant, 0),
@@ -515,6 +584,7 @@ local function saveRecording(r, ending)
 		recordedAt = os.time(),
 		ending = ending,
 		frames = #r.frames,
+		inputNames = r.inputNames,
 		duration = duration,
 		result = {
 			misses = g.misses,
@@ -524,7 +594,7 @@ local function saveRecording(r, ending)
 			maxCombo = g.maxCombo,
 		},
 	}
-	local blob = love.data.compress("string", "zlib", encodeFrames(r.frames), 9)
+	local blob = love.data.compress("string", "zlib", encodeFrames(r.frames, r.preDts), 9)
 	love.filesystem.createDirectory(DIR)
 	local path = DIR .. "/" .. header.recordedAt .. "-" .. slug(metadata.songName)
 		.. (ending == "results" and "" or "-" .. ending) .. ".bbreplay"
@@ -560,6 +630,10 @@ local function recordUpdate(self, dt)
 	local wasPending, wasPaused = self.startPending, self.paused
 	if not rec.started then
 		baseUpdate(self, dt)
+		-- the level's entities exist (and see dt) from the update the level data arrives in
+		if self.level then
+			rec.preDts[#rec.preDts + 1] = dt
+		end
 		if wasPending and not self.startPending then
 			rec.started = true
 			rec.env = captureEnvironment(self)
@@ -573,12 +647,42 @@ local function recordUpdate(self, dt)
 
 	local f = newFrame()
 	f.extPause = wasPaused and not rec.endPaused
+	local function sampleMb()
+		f.mb = { mouse.pressed or 0, mouse.altpress or 0, mouse.sxInteger or 0, mouse.syInteger or 0 }
+	end
+	sampleMb()
+	-- Gamestate.update starts with mouse:update
+	local mouseUpdate = rawget(mouse, "update")
+	mouse.update = function(...)
+		mouseUpdate(...)
+		sampleMb()
+	end
 	rec.cur = f
+	for k, kind in ipairs(INPUT_KINDS) do
+		local base = maininput[kind]
+		maininput[kind] = function(m, name)
+			local v = base(m, name)
+			if v and not f.inputSeen[kind .. name] then
+				f.inputSeen[kind .. name] = true
+				local idx = rec.inputIndex[name]
+				if not idx then
+					idx = #rec.inputNames + 1
+					rec.inputNames[idx] = name
+					rec.inputIndex[name] = idx
+				end
+				f.inputs[#f.inputs + 1] = (idx - 1) * 3 + k - 1
+			end
+			return v
+		end
+	end
 	baseUpdate(self, dt)
+	maininput.pressed, maininput.released, maininput.down = nil, nil, nil
+	mouse.update = mouseUpdate
 	rec.cur = nil
 	f.pause = (not wasPaused) and self.paused
 	f.resume = wasPaused and not self.paused
 	rec.endPaused = self.paused
+	f.dt = dt
 	f.dtq = round(dt * US / 60)
 	f.rq = round(rec.pendingReal * US)
 	f.mxq = round((mouse.rx or 0) * MOUSE_Q)
@@ -629,6 +733,7 @@ function Player:spawn()
 	self.lastBeat, self.lastAngle, self.lastRealT, self.consumed = nil, nil, 0, 0
 	self.lastMouse, self.cursor = nil, nil
 	self.resultsArgs = nil
+	self.preIdx = 0
 
 	self.realGoToResults = g.goToResults
 	g.goToResults = function(st, ...)
@@ -654,7 +759,7 @@ function Player:spawn()
 end
 
 function R.watch(data, name)
-	local header, frames = parseReplay(data)
+	local header, frames, preDts = parseReplay(data)
 	if not header then
 		log("can't play replay " .. tostring(name) .. ": " .. frames, "warning")
 		R.message = "can't play replay: " .. frames
@@ -664,6 +769,7 @@ function R.watch(data, name)
 	local p = setmetatable({
 		header = header,
 		frames = frames,
+		preDts = preDts,
 		name = name and name:gsub("^.*/", ""):gsub("%.bbreplay$", "") or "replay",
 		total = #frames > 0 and frames[#frames].t or 0,
 		speed = 1,
@@ -861,13 +967,24 @@ function Player:seek(t)
 	end
 end
 
--- Which baton methods return true during a replayed step, standing in for the
--- keypresses that paused/resumed the original play at the same point.
-local function stepInput(f)
+-- What a baton method returns during a replayed step. Before v3 only the
+-- keypresses that paused/resumed the original play are known.
+local function stepInput(f, kind)
+	if f.inputs then
+		local set = f.inputs[kind]
+		return function(_, name)
+			return set[name] or false
+		end
+	end
+	if kind ~= "pressed" then
+		return noInput
+	end
 	return function(_, name)
 		return (name == "pause" and f.pause) or (name == "back" and f.resume) or false
 	end
 end
+
+local MOUSE_BUTTONS = { "pressed", "altpress", "sxInteger", "syInteger" }
 
 function Player:step(f, synthetic)
 	local g = self.state
@@ -891,16 +1008,42 @@ function Player:step(f, synthetic)
 	end
 	injectMouse()
 
+	local liveMb
+	if f.mb then
+		liveMb = {}
+		for i, k in ipairs(MOUSE_BUTTONS) do
+			liveMb[i] = mouse[k]
+		end
+	end
+	-- Gamestate.update starts with mouse:update, which would bring back the live mouse
+	local mouseUpdate = rawget(mouse, "update")
+	mouse.update = function(...)
+		mouseUpdate(...)
+		injectMouse()
+		if f.mb then
+			for i, k in ipairs(MOUSE_BUTTONS) do
+				mouse[k] = f.mb[i]
+			end
+		end
+	end
+
 	local savedDt = dt
 	dt = f.dt
-	maininput.pressed = stepInput(f)
-	maininput.released = noInput
-	maininput.down = noInput
+	maininput.pressed = stepInput(f, "pressed")
+	maininput.released = stepInput(f, "released")
+	maininput.down = stepInput(f, "down")
 	self.allowPause = true
 	self.stepT = f.t
+	self.stepped = true
 	local ok, err = pcall(baseUpdate, g, f.dt)
 	self.allowPause = false
 	maininput.pressed, maininput.released, maininput.down = nil, nil, nil
+	mouse.update = mouseUpdate
+	if liveMb then
+		for i, k in ipairs(MOUSE_BUTTONS) do
+			mouse[k] = liveMb[i]
+		end
+	end
 	dt = savedDt
 	self.cur = nil
 	injectMouse()
@@ -1014,6 +1157,38 @@ function Player:setPaused(paused)
 	end
 end
 
+local function hasPlaySound(level)
+	for _, v in ipairs(level.events) do
+		if v.type == "playSound" then
+			return true
+		end
+	end
+	return false
+end
+
+-- The recorded pre-start dts, with the start held back (pauseTimer) until the
+-- last one, and 0 while the level is still loading.
+function Player:preStartDt(g, realDt)
+	local pre = self.preDts
+	if not pre or #pre == 0 then
+		return realDt
+	end
+	g.pauseTimer = math.huge
+	if not g.level then
+		return 0
+	end
+	if self.preIdx < #pre - 1 then
+		self.preIdx = self.preIdx + 1
+		return pre[self.preIdx]
+	end
+	if g.preloadSoundData or not hasPlaySound(g.level) then
+		self.preIdx = #pre
+		g.pauseTimer = 0
+		return pre[#pre]
+	end
+	return 0
+end
+
 function Player:update(g, realDt)
 	local d = love.timer.getDelta()
 	self:checkEnvironment()
@@ -1021,8 +1196,9 @@ function Player:update(g, realDt)
 	if not self.started then
 		local savedPressed = maininput.pressed
 		maininput.pressed = noInput
-		baseUpdate(g, realDt)
+		baseUpdate(g, self:preStartDt(g, realDt))
 		maininput.pressed = savedPressed
+		self.stepped = true
 		if not g.startPending then
 			self.started = true
 			reseed(self.header.seed + 1)
@@ -1158,6 +1334,9 @@ function Gamestate:init(...)
 					settings = captureSettings(),
 					frames = {},
 					pendingReal = 0,
+					inputNames = {},
+					inputIndex = {},
+					preDts = {},
 				}
 				startTreeHashes(rec)
 				reseed(rec.seed)
@@ -1939,10 +2118,34 @@ function love.update(d)
 	end
 end
 
+-- Levels can keep state on the GPU (canvases that shaders update from their
+-- own previous contents), which advances once per draw. So an exact export
+-- draws the game only after a step, as the original play did.
+local function drawStale()
+	love.graphics.push("all")
+	love.graphics.setCanvas()
+	love.graphics.setShader()
+	love.graphics.setColor(1, 1, 1, 1)
+	love.graphics.clear(0, 0, 0, 1)
+	local k = shuv.scale / shuv.internal_scale
+	love.graphics.draw(shuv.canvasShaded, shuv.xoffset, shuv.yoffset, 0, k, k)
+	love.graphics.pop()
+end
+
 local baseLoveDraw = love.draw
 function love.draw()
-	baseLoveDraw()
 	local p = R.player
+	local g = p and p.state
+	if p and p.export and p.export.exact and cs == g and not p.stepped and rawget(g, "draw") == nil then
+		g.draw = drawStale
+		baseLoveDraw()
+		g.draw = nil
+	else
+		baseLoveDraw()
+	end
+	if p then
+		p.stepped = false
+	end
 	if p and p:owns(cs) then
 		if p.export and p.export.capturePending then
 			p:capture()

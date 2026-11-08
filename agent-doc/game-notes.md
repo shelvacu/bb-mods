@@ -30,6 +30,13 @@ Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissecti
 ## Misc
 
 - The game's `json.encode` emits newlines; don't assume one-line JSON.
+- `LadybugManager.gamerMode` is `isLevelPassed(ladybugCastle 80%) or cs.isEditor`,
+  so nil in a Game when that isn't passed. A level `setBoolean` on it (workshop
+  3784663059, Tetris) then errors ("tried to access non-boolean variable").
+- Level objects that read `maininput` directly, so levels use them as input:
+  c-me_b-me's CharacterSelect with `p2control` (menu_left/right moves P2's
+  pick in that level's background), an enabled in-level pause menu's
+  OptionsList (menu keys, wheel via `mouse.syInteger`, clicks).
 
 ## Judging is framerate-dependent
 

@@ -2,8 +2,9 @@
 
 ## Format
 
-`"VACUREPLAY2\n"` (v1 still loads; it lacks cursor positions), then the header length as decimal, `"\n"`, the header
-JSON (song, variant, rate, seed, settings, result, ...), then a zlib blob of
+`"VACUREPLAY3\n"` (v2 and v1 still load; v2 lacks maininput queries and mouse
+buttons/wheel, v1 also cursor positions), then the header length as decimal, `"\n"`, the header
+JSON (song, variant, rate, seed, settings, result, `inputNames`, ...), then a zlib blob of
 frames.
 
 There is one frame per Game-state update after the level starts. Each frame
@@ -11,7 +12,15 @@ holds `dt`, the real time delta (µs), lists of beats, taps and angles,
 pause/resume/extPause flags, and (v2) `mouse.rx`/`ry` after the update, ×16 deltas. Fields are zigzag varints. Beats are ×1e6
 with a second-order predictor. Angles are ×1024 deltas. The per-frame flags
 varint is
-`#beats + #taps*8 + #angles*64 + pause*512 + resume*1024 + extPause*2048`.
+`#beats + #taps*8 + #angles*64 + pause*512 + resume*1024 + extPause*2048 + hasInputs*4096 + hasMouseButtons*8192`.
+v3 starts the blob with the pre-start dts (count, then raw doubles), adds each
+frame's exact dt (raw double, after the real-time delta), and, when flagged, the maininput queries that returned true during the
+update (count, then `(nameIndex-1)*3 + kind` with kind 0/1/2 =
+pressed/released/down, names in the header's `inputNames`), and `mouse.pressed`,
+`altpress`, `sxInteger`, `syInteger` right after the game's `mouse:update`
+(which `Gamestate.update` starts with). Level objects
+read these directly: c-me_b-me's CharacterSelect (`p2control`), an in-level
+pause menu's OptionsList (menu keys, wheel, clicks), RadialList.
 
 Changing any of this means bumping the magic.
 
@@ -52,8 +61,19 @@ and the log.
 ## Playback
 
 - The RNG is seeded at Game init, then reseeded with seed+1 at level start.
-- While a recorded frame is being stepped, maininput is neutered. The hooks
-  inject recorded values:
+- Pre-start updates (v3): `Game:update` returns early while `startPending`, but
+  `Gamestate.update` still runs `em.update(dt)`/flux, and a level's entities
+  exist from the update its data arrives in (`resetLevel` runs onLoad events,
+  which create deco shaders). So their dts are recorded from then on and
+  replayed: dt 0 while the level is still loading, `pauseTimer` held at
+  `math.huge` until the last recorded dt, which gets `pauseTimer = 0`. Before
+  v3, `spawn` sets `pauseTimer = 0` and pre-start runs on real dt, so a deco
+  shader's `time` started off by however long the original's pre-start took.
+- While a recorded frame is being stepped, maininput's `pressed`/`released`/`down`
+  answer from the frame's recorded queries (v3), or (v2) only `pressed` for
+  `pause`/`back` from the pause/resume flags. The mouse button/wheel fields and
+  the cursor are written right after the step's `mouse:update` (the live
+  values are restored afterwards). The hooks inject recorded values:
   - `R.beatHook` (lovely, after `cs.cBeat = cs.source:getBeat()`)
   - `R.angleHook` (lovely, before `self.angleDelta = ...` in Player)
   - a wrapper on `GameManager:getTapInputs`
@@ -136,6 +156,15 @@ state is stepped at the export fps (also in exact mode) with input neutered
 and the mouse off screen. Without a fade time goToResults stops the song, so
 the open song segment is closed there. When the export ends or is cancelled,
 `leaveResults` respawns the Game and seeks to the end.
+
+Some levels keep state on the GPU: canvases that deco shaders update from
+their own previous contents (e.g. workshop 3784663059, Tetris, built with
+compute-shader-tools), and some read input back from `cs.canv`'s pixels. That
+state advances once per draw, so it only matches the original play when each
+step gets exactly one draw. Exact export guarantees this: when no step ran
+since the last draw (level start, worker backlog), the Game's `draw` is
+replaced for that frame by a blit of the last `shuv.canvasShaded`. Watching,
+seeking and fps exports don't, so such levels diverge there.
 
 ## Known issues
 
