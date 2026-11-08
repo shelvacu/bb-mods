@@ -34,17 +34,20 @@ Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EX
 ## Why it looks like this
 
 - The VM has no `/run/opengl-driver`; mesa+libglvnd from the dissection
-  nixpkgs are wired in by env vars. Use the dissection's nixpkgs for
+  nixpkgs are wired in by env vars, for Xvfb too: without them Xvfb has no
+  GLX, and SDL then only gets GLES over EGL (`sdl3-min`), or no context at all
+  (default `sdl3`). Under GLES, love also validates shaders with glslang's ES
+  profile, which rejects `##` and filename `#line`. Use the dissection's nixpkgs for
   everything: the system registry's glibc doesn't match love's.
 - love links glibc 2.42 but openal drags in an alsa-lib needing 2.43, hence
   alsa-lib on `LD_LIBRARY_PATH`.
 - Preload lovely **only** into love. In bash/Xvfb/gdb's shell it panics
   ("failed to initiate panic"). gdb needs `set startup-with-shell off`.
-- The game's shaders fail mesa's strict GLSL, and llvmpipe segfaults compiling
-  one of them. softpipe works but runs at ~2fps. `bot/lovely/shaders.toml`
-  swaps every shader for a passthrough (`BOT_ALLSHADERS=1`, the default), so
-  llvmpipe runs at ~30fps. Colours and effects are wrong, but gameplay is fine.
-  **Rendering is never visually verified by this rig.**
+- `bot/lovely/shaders.toml` swaps every shader for a passthrough
+  (`BOT_ALLSHADERS=1`, the default). Colours and effects are then wrong, but
+  gameplay is fine. Under GLES the game's shaders failed or crashed llvmpipe;
+  since Xvfb has GLX (GL 4.6 core) they all compile and a full bot run passes
+  with `BOT_ALLSHADERS=0`. **Rendering is still never visually verified by this rig.**
 - cimgui comes from the runner's `DEFAULT_LUA_PATH`/`DEFAULT_LUA_CPATH`;
   without them the game logs "module 'cimgui' not found" and disables imgui
   (and with it BBP's UI and replay's export dialog).
@@ -52,10 +55,10 @@ Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EX
   (with `levelFile`), not just a name.
 - To run a level's own shaders (e.g. GPU-state levels like workshop
   3784663059, Tetris): put the level in the save dir (`$W/home/.local/share/beatblock/<dir>/`,
-  `BOT_LEVEL=<dir>/`), run `test-rig/cpp-shaders.sh` on its compute-shader-tools
-  `.computeShader/*.glsl` (love validates with glslang's ES profile: no `##`,
-  no filename `#line`), and pass `BOT_REALSHADERS=iTexel`. llvmpipe segfaults
-  on them, so `GALLIUM_DRIVER=softpipe`. Subprocesses from inside the game
-  (`io.popen`) panic, because the shell gets lovely's `LD_PRELOAD` too.
+  `BOT_LEVEL=<dir>/`) and pass `BOT_REALSHADERS=iTexel`. Mesa rejects the
+  `#extension GL_GOOGLE_cpp_style_line_directive` that compute-shader-tools
+  emits (it ends up after love's header), so `shaders.toml` strips it and the
+  `#line`s before compiling. Subprocesses from inside the game (`io.popen`)
+  panic, because the shell gets lovely's `LD_PRELOAD` too.
 - `pkill -f <pattern>` kills the tool's own shell if the pattern is in its
   command line; use `kill.sh`.

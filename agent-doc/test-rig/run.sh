@@ -39,4 +39,6 @@ chmod +x "$W/inner.sh"
 
 export BOT_ALLSHADERS=${BOT_ALLSHADERS-1} LOVELY_MOD_DIR=$MODS ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy
 export PATH=$PATH:$XDO/bin
+# for Xvfb's GLX; without it SDL only gets GLES (over EGL), or no context at all
+export LD_LIBRARY_PATH=$MESA/lib:$GLVND/lib LIBGL_DRIVERS_PATH=$MESA/lib/dri GALLIUM_DRIVER=${GALLIUM_DRIVER:-llvmpipe}
 exec "$XVFB/bin/xvfb-run" -a -s "-screen 0 1280x800x24" "$W/inner.sh"

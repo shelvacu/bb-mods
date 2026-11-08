@@ -10,15 +10,24 @@ position = "before"
 payload = '''
 do
 	local newShader = love.graphics.newShader
+	-- mesa rejects #extension after love's header (compute-shader-tools output has
+	-- one), and filename #lines need that extension
+	local function compile(code, ...)
+		if type(code) == "string" then
+			code = code:gsub("#extension GL_GOOGLE_cpp_style_line_directive : enable", ""):gsub("\n#line [^\n]*", "\n")
+		end
+		return pcall(newShader, code, ...)
+	end
 	love.graphics.newShader = function(...)
 		local ok, s = false, "forced"
 		local real = os.getenv("BOT_REALSHADERS")
-		if not os.getenv("BOT_ALLSHADERS") then
-			ok, s = pcall(newShader, ...)
+		local all = os.getenv("BOT_ALLSHADERS")
+		if not all or all == "" or all == "0" then
+			ok, s = compile(...)
 		elseif real and type((...)) == "string" then
 			for pat in real:gmatch("[^|]+") do
 				if (...):find(pat, 1, true) then
-					ok, s = pcall(newShader, ...)
+					ok, s = compile(...)
 					break
 				end
 			end
