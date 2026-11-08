@@ -1731,7 +1731,13 @@ function Player:logSong()
 	if beat and src and src.source and cs.preloadSoundData then
 		if not ex.songFile then
 			local path = cLevel .. cs.preloadSoundData.path
-			ex.songFile = (love.filesystem.getRealDirectory(path) or "?") .. "/" .. path
+			local real = love.filesystem.getRealDirectory(path) or "?"
+			-- the game mounts the workshop content folder at "Workshop"
+			if project.mountedWorkshop and path:sub(1, 9) == "Workshop/"
+				and real ~= love.filesystem.getSaveDirectory() and real ~= love.filesystem.getSource() then
+				path = path:sub(10)
+			end
+			ex.songFile = real .. "/" .. path
 			ex.sampleRate = cs.soundData and cs.soundData:getSampleRate() or 44100
 		end
 		if not seg or seg.tEnd then
