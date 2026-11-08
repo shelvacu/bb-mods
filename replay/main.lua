@@ -796,7 +796,8 @@ function R.watch(data, name)
 			return love.graphics.newImage(love.image.newImageData(file))
 		end)
 		if ok then
-			img:setFilter("linear", "linear")
+			local f = c.resize == "nearest" and "nearest" or "linear"
+			img:setFilter(f, f)
 			p.osCursor = { info = c, image = img, png = love.data.decode("string", "base64", c.png) }
 		else
 			log("replay: bad cursor image: " .. tostring(img), "warning")
@@ -1891,7 +1892,8 @@ function Player:writeMuxHint()
 	local pixFmt = ex.scale % 2 == 0 and "yuv420p" or "yuv444p"
 	local vf = string.format("format=rgb24,scale=iw*%d:ih*%d:flags=neighbor", ex.scale, ex.scale)
 	if self:writeCursorTrack() then
-		vf = vf .. ",sendcmd=f=cursor.txt[g];" .. string.format("movie=cursor.png,format=rgba,scale=%d:%d:flags=lanczos[c];", ex.cursorW, ex.cursorH)
+		vf = vf .. ",sendcmd=f=cursor.txt[g];" .. string.format("movie=cursor.png,format=rgba,scale=%d:%d:flags=%s[c];", ex.cursorW, ex.cursorH,
+				self.osCursor.info.resize == "nearest" and "neighbor" or "lanczos")
 			.. "[g][c]overlay@cursor=x=-10000:y=-10000:format=rgb"
 	end
 	vf = vf .. ",scale=out_color_matrix=bt709,format=" .. pixFmt

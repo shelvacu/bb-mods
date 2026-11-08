@@ -15,7 +15,21 @@ pcall(ffi.cdef, [[
 	int XDisplayHeight(Display *dpy, int screen);
 	const char *SDL_GetCurrentVideoDriver(void);
 	void *SDL_GL_GetCurrentWindow(void);
-	float SDL_GetWindowDisplayScale(void *window);
+	float SDL_GetWindowPixelDensity(void *window);
+	uint32_t SDL_GetDisplayForWindow(void *window);
+	float SDL_GetDisplayContentScale(uint32_t display);
+	typedef struct {
+		uint32_t displayID;
+		uint32_t format;
+		int w, h;
+		float pixel_density;
+		float refresh_rate;
+		int refresh_rate_numerator, refresh_rate_denominator;
+		void *internal;
+	} SDL_DisplayMode;
+	const SDL_DisplayMode *SDL_GetDesktopDisplayMode(uint32_t display);
+	int setenv(const char *name, const char *value, int overwrite);
+	int unsetenv(const char *name);
 ]])
 
 local function readFile(path)
@@ -66,6 +80,50 @@ local function x11ThemeAndSize()
 		size = math.floor(dim / 48)
 	end
 	return theme or "default", size, ok and "libX11" or "env"
+end
+
+-- lovely is preloaded into anything started with LD_PRELOAD, and panics in a shell
+local function run(cmd)
+	local preload = os.getenv("LD_PRELOAD")
+	if preload then
+		ffi.C.unsetenv("LD_PRELOAD")
+	end
+	local ok, out = pcall(function()
+		local p = io.popen(cmd .. " 2>/dev/null")
+		local s = p:read("*a")
+		p:close()
+		return s
+	end)
+	if preload then
+		ffi.C.setenv("LD_PRELOAD", preload, 1)
+	end
+	return ok and out or ""
+end
+
+local function envThemeAndSize()
+	local theme, size = os.getenv("XCURSOR_THEME"), tonumber(os.getenv("XCURSOR_SIZE") or "")
+	if theme or size then
+		return theme or "default", size or 24, "env"
+	end
+end
+
+local function gsettingsThemeAndSize()
+	local theme = run("gsettings get org.gnome.desktop.interface cursor-theme"):match("'(.-)'")
+	local size = tonumber(run("gsettings get org.gnome.desktop.interface cursor-size"):match("(%d+)") or "")
+	if theme or size then
+		return theme or "Adwaita", size or 24, "gsettings"
+	end
+end
+
+-- What SDL itself reads when it draws the cursor client-side.
+local function portalThemeAndSize()
+	local call = "busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop "
+		.. "org.freedesktop.portal.Settings ReadOne ss org.gnome.desktop.interface "
+	local theme = run(call .. "cursor-theme"):match('^v s "(.-)"')
+	local size = tonumber(run(call .. "cursor-size"):match("^v i (%d+)") or "")
+	if theme or size then
+		return theme or "default", size or 24, "portal"
+	end
 end
 
 -- KWin draws Wayland clients' cursors itself, from Plasma's settings.
@@ -173,33 +231,174 @@ local function findCursor(theme, names, size, seen)
 	return nil
 end
 
+local function hyprcursorDir(theme)
+	for _, d in ipairs(iconDirs()) do
+		local manifest = readFile(d .. "/" .. theme .. "/manifest.hl")
+		if manifest then
+			return d .. "/" .. theme .. "/" .. (manifest:match("cursors_directory%s*=%s*([^\n]-)%s*\n") or "hyprcursors")
+		end
+	end
+end
+
+-- An .hlc is a zip of meta.hl and its images. Only the PNG sizes are used.
+local function readHlc(path)
+	local data = readFile(path)
+	if not data then
+		return nil
+	end
+	local fd = love.filesystem.newFileData(data, "cursor.hlc")
+	if not love.filesystem.mount(fd, "vacu-hlc") then
+		return nil
+	end
+	local ok, res = pcall(function()
+		local meta = (love.filesystem.read("vacu-hlc/meta.hl") or "") .. "\n"
+		local r = { meta = meta, sizes = {}, overrides = {}, images = {} }
+		for o in meta:gmatch("define_override%s*=%s*([^\n]+)") do
+			for name in o:gmatch("[^;%s]+") do
+				r.overrides[name] = true
+			end
+		end
+		for sz, file in meta:gmatch("define_size%s*=%s*(%d+)%s*,%s*([^,\n]-)%s*[,\n]") do
+			if file:lower():match("%.png$") and tonumber(sz) > 0 then
+				r.sizes[#r.sizes + 1] = { size = tonumber(sz), file = file }
+				r.images[file] = love.filesystem.read("vacu-hlc/" .. file)
+			end
+		end
+		return r
+	end)
+	love.filesystem.unmount(fd)
+	return ok and res or nil
+end
+
+-- Hyprland's own format, picked the way hyprcursor does: the shape's file or
+-- one that overrides it, then the smallest PNG size at least the target (else
+-- the biggest), resized with its resize_algorithm.
+local function findHyprcursor(theme, names, target)
+	local dir = hyprcursorDir(theme)
+	if not dir then
+		return nil
+	end
+	local hlc, file
+	for _, name in ipairs(names) do
+		file = dir .. "/" .. name .. ".hlc"
+		hlc = readHlc(file)
+		if hlc then
+			break
+		end
+	end
+	if not hlc then
+		for f in run("ls -1 '" .. dir:gsub("'", "'\\''") .. "'"):gmatch("[^\n]+%.hlc") do
+			local h = readHlc(dir .. "/" .. f)
+			if h and (h.overrides[names[1]] or h.overrides[names[2]]) then
+				hlc, file = h, dir .. "/" .. f
+				break
+			end
+		end
+	end
+	if not hlc or #hlc.sizes == 0 then
+		return nil
+	end
+	table.sort(hlc.sizes, function(a, b)
+		return a.size < b.size
+	end)
+	local side = math.floor(target / (tonumber(hlc.meta:match("nominal_size%s*=%s*([%d.]+)") or "") or 1) + 0.5)
+	local pick = hlc.sizes[#hlc.sizes]
+	for _, e in ipairs(hlc.sizes) do
+		if e.size >= side then
+			pick = e
+			break
+		end
+	end
+	local resize = hlc.meta:match("resize_algorithm%s*=%s*(%a+)") or "nearest"
+	local img = love.image.newImageData(love.filesystem.newFileData(hlc.images[pick.file], pick.file))
+	local w, h = img:getDimensions()
+	local hx = tonumber(hlc.meta:match("hotspot_x%s*=%s*([%d.]+)") or "") or 0
+	local hy = tonumber(hlc.meta:match("hotspot_y%s*=%s*([%d.]+)") or "") or 0
+	return {
+		file = file,
+		name = file:match("([^/]+)%.hlc$"),
+		theme = theme,
+		nominal = pick.size,
+		width = w,
+		height = h,
+		xhot = hx * w,
+		yhot = hy * h,
+		image = img,
+		resize = resize,
+		-- resampled to `side` pixels, except with "none"
+		drawScale = resize == "none" and 1 or side / pick.size,
+		format = "hyprcursor",
+	}
+end
+
+-- With cursor-shape-v1 (SDL3 asks for the shape by name) the compositor draws
+-- the cursor from its own settings; without it SDL draws it from the
+-- portal's settings, then XCURSOR_*.
+local function waylandThemeAndSize()
+	local desktop = (os.getenv("XDG_CURRENT_DESKTOP") or ""):lower()
+	if desktop:find("kde") then
+		return kdeThemeAndSize()
+	end
+	if desktop:find("gnome") or desktop:find("unity") or desktop:find("budgie") or desktop:find("pantheon") or desktop:find("cinnamon") then
+		local theme, size, source = gsettingsThemeAndSize()
+		if theme then
+			return theme, size, source
+		end
+		return "Adwaita", 24, "default"
+	end
+	-- sway, river, labwc, niri, COSMIC, Wayfire and Hyprland (for Xcursor
+	-- themes) export the theme in their config to clients as XCURSOR_*
+	local theme, size, source = envThemeAndSize()
+	if theme then
+		return theme, size, source
+	end
+	theme, size, source = portalThemeAndSize()
+	if theme then
+		return theme, size, source
+	end
+	return "default", 24, "default"
+end
+
 -- What a replay needs to draw the cursor the player saw, or nil (not Linux,
--- or no theme found). `gamePx` is window pixels per game pixel, and the
--- image is drawn at `drawScale` times its pixel size.
+-- or no theme found). `gamePx` is screen pixels per game pixel, and the
+-- image covers `drawScale` screen pixels per pixel.
 function M.capture()
 	if love.system.getOS() ~= "Linux" then
 		return nil
 	end
 	local driver = videoDriver()
-	local theme, size, source, displayScale
+	local theme, size, source
+	-- the compositor scales a window without high pixel density up to the display's scale
+	local displayScale, density = 1, 1
 	if driver == "wayland" then
-		local desktop = os.getenv("XDG_CURRENT_DESKTOP") or ""
-		if desktop:find("KDE") then
-			theme, size, source = kdeThemeAndSize()
-		else
-			theme, size, source = os.getenv("XCURSOR_THEME") or "default", tonumber(os.getenv("XCURSOR_SIZE") or "") or 24, "env"
-		end
-		local ok, s = pcall(function()
-			return ffi.C.SDL_GetWindowDisplayScale(ffi.C.SDL_GL_GetCurrentWindow())
+		theme, size, source = waylandThemeAndSize()
+		-- SDL3 puts the output's scale in the desktop mode's pixel density, or
+		-- with scale-to-display, in its content scale
+		pcall(function()
+			local win = ffi.C.SDL_GL_GetCurrentWindow()
+			local dpy = ffi.C.SDL_GetDisplayForWindow(win)
+			local mode = ffi.C.SDL_GetDesktopDisplayMode(dpy)
+			local s = ffi.C.SDL_GetDisplayContentScale(dpy) * (mode ~= nil and mode.pixel_density or 1)
+			local d = ffi.C.SDL_GetWindowPixelDensity(win)
+			displayScale = s > 0 and s or 1
+			density = d > 0 and d or 1
 		end)
-		displayScale = ok and s > 0 and s or 1
 	else
 		theme, size, source = x11ThemeAndSize()
-		displayScale = 1
+	end
+	-- SDL3 loads the CSS name, SDL2's font cursor is left_ptr
+	local names = { "default", "left_ptr" }
+	local c
+	local hypr = driver == "wayland" and os.getenv("HYPRLAND_INSTANCE_SIGNATURE") and os.getenv("HYPRCURSOR_THEME")
+	if hypr then
+		local hsize = tonumber(os.getenv("HYPRCURSOR_SIZE") or "") or size
+		c = findHyprcursor(hypr, names, hsize * displayScale)
+		if c then
+			theme, size, source = hypr, hsize, "hyprcursor env"
+		end
 	end
 	local target = size * displayScale
-	-- SDL3 loads the CSS name, SDL2's font cursor is left_ptr
-	local c = findCursor(theme, { "default", "left_ptr" }, target)
+	c = c or findCursor(theme, names, target)
 	if not c then
 		log("replay: no cursor found for theme " .. tostring(theme) .. " at size " .. tostring(target), "warning")
 		return nil
@@ -218,9 +417,13 @@ function M.capture()
 		height = c.height,
 		xhot = c.xhot,
 		yhot = c.yhot,
+		format = c.format or "xcursor",
+		-- hyprcursor's resize_algorithm; "nearest" stays pixelated
+		resize = c.resize,
 		-- the compositor scales the nearest size to the one asked for
-		drawScale = driver == "wayland" and target / c.nominal or 1,
-		gamePx = shuv.scale * love.graphics.getDPIScale(),
+		drawScale = c.drawScale or driver == "wayland" and target / c.nominal or 1,
+		pixelDensity = density,
+		gamePx = shuv.scale * love.graphics.getDPIScale() * displayScale / density,
 		png = love.data.encode("string", "base64", c.image:encode("png"):getString()),
 	}
 end

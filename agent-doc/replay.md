@@ -69,18 +69,49 @@ where it came from. It's captured once at level start.
   `XCURSOR_THEME`/`XCURSOR_SIZE`, then the X resources (`Xcursor.theme`,
   `Xcursor.size`, `Xft.dpi * 16 / 72`, read through libX11 by FFI), then the
   screen's smaller side / 48.
-- Wayland: under KDE, KWin draws the cursor from `kcminputrc` `[Mouse]`
-  `cursorTheme`/`cursorSize` (default breeze_cursors, 24), otherwise
-  `XCURSOR_*`, times the window's display scale (`SDL_GetWindowDisplayScale`).
-  The compositor scales the nearest xcursor size to that, hence `drawScale`.
+- Wayland: SDL3 asks for the shape by name (cursor-shape-v1) and the
+  compositor draws it from its own settings, chosen by `XDG_CURRENT_DESKTOP`:
+  - KDE: `kcminputrc` `[Mouse]` `cursorTheme`/`cursorSize` (default
+    breeze_cursors, 24).
+  - GNOME, Unity, Budgie, Pantheon, Cinnamon: `gsettings`
+    `org.gnome.desktop.interface cursor-theme`/`cursor-size` (default Adwaita, 24).
+  - Anything else (sway, river, labwc, niri, COSMIC, Wayfire, Hyprland's
+    Xcursor fallback): `XCURSOR_*`, which they set from their config for
+    clients; then the portal's `org.gnome.desktop.interface` settings (via
+    `busctl`, what SDL uses when it draws the cursor itself); then default, 24.
+  - Hyprland with `HYPRCURSOR_THEME`: the hyprcursor theme (`manifest.hl`,
+    `<cursors_directory>/<shape>.hlc` zips of `meta.hl` + images, mounted with
+    `love.filesystem.mount`), size `HYPRCURSOR_SIZE`. As hyprcursor does: the
+    shape's file or one whose `define_override` names it, side
+    `round(target / nominal_size)`, that size or the smallest bigger PNG,
+    resampled with `resize_algorithm` (default nearest, which `resize` keeps
+    pixelated in playback and export; `none` isn't resampled). SVG-only
+    shapes aren't supported and fall back to Xcursor.
+
+  The target is the size times the output's scale: SDL3 reports it as the
+  desktop mode's `pixel_density` (or the content scale with
+  scale-to-display), not `SDL_GetWindowDisplayScale`, which is 1 for a window
+  without high pixel density. Xcursor compositors scale the nearest size to
+  the target, hence `drawScale`.
+- Subprocesses (`gsettings`, `busctl`, `ls`) run with `LD_PRELOAD` unset
+  around `io.popen` (FFI `unsetenv`/`setenv`), because lovely panics in a
+  shell.
 - The image is the cursor `default` (SDL3's name), else `left_ptr` (SDL2), in
   `<icon dir>/<theme>/cursors/`, following `index.theme`'s `Inherits`, and of
   that file the first image at the nominal size closest to the target, as
   libXcursor does. Search path: `XCURSOR_PATH`, else `$XDG_DATA_HOME/icons`,
   `~/.icons`, `$XDG_DATA_DIRS/icons`, `/usr/share/pixmaps`.
-- `gamePx` is window pixels per game pixel (`shuv.scale` times the DPI
-  scale), so the cursor is drawn at `drawScale / gamePx` of its pixels per
-  game pixel.
+- `gamePx` is screen pixels per game pixel: `shuv.scale` times love's DPI
+  scale times the output scale over the window's pixel density (the
+  compositor upscales a window without high pixel density). The cursor is
+  drawn at `drawScale / gamePx` of its pixels per game pixel.
+
+Tested (2026-11-08) with `oscursor.lua` alone in a love project under
+headless sway (`WLR_BACKENDS=headless WLR_RENDERER=pixman`; love gets GL 4.6
+on Wayland there, so the full game could run too), with lovely preloaded and
+each compositor's settings faked: sway's `seat xcursor_theme`, fake
+`gsettings`/`busctl` on `PATH`, a `kcminputrc`, a generated hyprcursor
+theme, output scale 1 and 2. Not tested on real KWin, Mutter or Hyprland.
 
 A replay without it uses `sprites.mouse`.
 
