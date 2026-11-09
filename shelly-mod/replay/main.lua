@@ -14,7 +14,9 @@ local cfg = mod.config
 local osCursor = love.filesystem.load(mod.path .. "/replay/oscursor.lua")()
 
 local DIR = "savedata/shelly-replays"
-local MAGIC = "SHELLYREPLAY4\n"
+local MAGIC = "SHELLYREPLAY5\n"
+-- v4 has the whole header on line 2 and no end line
+local TEXT_MAGICS = { [MAGIC] = true, ["SHELLYREPLAY4\n"] = true }
 -- The old binary format. v2 has no maininput queries or mouse buttons/wheel,
 -- v1 no cursor positions.
 local BINARY_VERSIONS = {
@@ -29,6 +31,7 @@ local BEAT_Q = 1e6
 local ANGLE_Q = 1024
 local MOUSE_Q = 16
 local US = 1e6
+local FLUSH_SECONDS = 1
 
 local rec = nil
 
@@ -68,34 +71,61 @@ local function list(t)
 	return table.concat(out, ",")
 end
 
-local function encodeReplay(header, frames, preDts)
-	-- the game's json.encode only puts newlines between values; strings are escaped
-	local lines = { MAGIC .. json.encode(header):gsub("\n", "") }
-	lines[#lines + 1] = "# pre\tdt"
-	for _, d in ipairs(preDts) do
-		lines[#lines + 1] = "pre\t" .. num(d)
+local function encodeFrame(f)
+	local events = {}
+	if f.pause then
+		events[#events + 1] = "pause"
 	end
-	lines[#lines + 1] = FRAME_COLUMNS
-	for _, f in ipairs(frames) do
-		local events = {}
-		if f.pause then
-			events[#events + 1] = "pause"
-		end
-		if f.resume then
-			events[#events + 1] = "resume"
-		end
-		if f.extPause then
-			events[#events + 1] = "extPause"
-		end
-		local mb = f.mb
-		local hasMb = mb[1] ~= 0 or mb[2] ~= 0 or mb[3] ~= 0 or mb[4] ~= 0
-		lines[#lines + 1] = table.concat({
-			"f", num(f.dt), num(f.t), list(f.beats), list(f.taps), list(f.angles), num(f.mx), num(f.my),
-			list(events), list(f.inputs), hasMb and list(mb) or "-",
-		}, "\t")
+	if f.resume then
+		events[#events + 1] = "resume"
 	end
-	lines[#lines + 1] = ""
-	return love.data.compress("string", "gzip", table.concat(lines, "\n"), 9)
+	if f.extPause then
+		events[#events + 1] = "extPause"
+	end
+	local mb = f.mb
+	local hasMb = mb[1] ~= 0 or mb[2] ~= 0 or mb[3] ~= 0 or mb[4] ~= 0
+	return table.concat({
+		"f", num(f.dt), num(f.t), list(f.beats), list(f.taps), list(f.angles), num(f.mx), num(f.my),
+		list(events), list(f.inputs), hasMb and list(mb) or "-",
+	}, "\t")
+end
+
+-- A replay is written as it's recorded, one gzip member at a time. love's
+-- decompress stops after the first member, so each one's length is stored in
+-- an extra field ("SR", 4 bytes little-endian) of its gzip header.
+local function gzipMember(text)
+	local z = love.data.compress("string", "gzip", text, 9)
+	assert(z:byte(4) == 0, "unexpected gzip flags")
+	local len = #z + 10
+	local extra = string.char(8, 0, 83, 82, 4, 0,
+		len % 256, math.floor(len / 256) % 256, math.floor(len / 65536) % 256, math.floor(len / 16777216))
+	return z:sub(1, 3) .. "\4" .. z:sub(5, 10) .. extra .. z:sub(11)
+end
+
+-- A truncated last member (the game closed mid-write) is dropped.
+local function gunzipMembers(data)
+	local out, pos = {}, 1
+	while pos <= #data do
+		local len
+		if data:byte(pos + 3) == 4 and data:sub(pos + 12, pos + 13) == "SR" then
+			local b1, b2, b3, b4 = data:byte(pos + 16, pos + 19)
+			len = b1 + b2 * 256 + b3 * 65536 + (b4 or 0) * 16777216
+		elseif pos == 1 then
+			len = #data
+		else
+			error("unknown data at byte " .. pos)
+		end
+		local ok, text = pcall(love.data.decompress, "string", "gzip", data:sub(pos, pos + len - 1))
+		if not ok then
+			if pos == 1 then
+				error(text, 0)
+			end
+			break
+		end
+		out[#out + 1] = text
+		pos = pos + len
+	end
+	return table.concat(out)
 end
 
 local function splitList(str, conv)
@@ -116,6 +146,11 @@ local function decodeText(text)
 		n = n + 1
 		if n == 2 then
 			header = json.decode(line)
+		elseif line:sub(1, 4) == "end\t" then
+			for k, v in pairs(json.decode(line:sub(5))) do
+				header[k] = v
+			end
+			header.complete = true
 		elseif n > 2 and line ~= "" and line:sub(1, 1) ~= "#" then
 			local c = {}
 			for v in (line .. "\t"):gmatch("([^\t]*)\t") do
@@ -291,16 +326,19 @@ end
 
 local function parseReplay(data)
 	if data:sub(1, 2) == "\31\139" then
-		local ok, text = pcall(love.data.decompress, "string", "gzip", data)
+		local ok, text = pcall(gunzipMembers, data)
 		if not ok then
 			return nil, "bad replay file: " .. tostring(text)
 		end
-		if text:sub(1, #MAGIC) ~= MAGIC then
+		if not TEXT_MAGICS[text:match("^[^\n]*\n")] then
 			return nil, "not a replay file"
 		end
 		local ok2, header, frames, preDts = pcall(decodeText, text)
 		if not ok2 then
 			return nil, "bad replay: " .. tostring(header)
+		end
+		if not header.complete and header.version >= 5 then
+			header.ending = "incomplete"
 		end
 		return header, frames, preDts
 	end
@@ -645,12 +683,28 @@ local function slug(s)
 	return s:sub(1, 48)
 end
 
-local function saveRecording(r, ending)
+local function writeMember(r, text)
+	if r.file and not r.file:write(gzipMember(text)) then
+		log("replay: failed to write " .. r.path, "warning")
+		r.file:close()
+		r.file = nil
+	end
+end
+
+local function flushFrames(r)
+	if #r.pending > 0 then
+		writeMember(r, table.concat(r.pending, "\n") .. "\n")
+		r.pending = {}
+	end
+	r.flushedAt = r.realT
+end
+
+-- When the level starts. The rest of the header goes in the end line.
+local function startFile(r)
 	local g = r.state
-	local duration = #r.frames > 0 and r.frames[#r.frames].t or 0
 	local metadata = g.level and g.level.metadata or {}
 	local header = {
-		version = 4,
+		version = 5,
 		level = r.level,
 		cLevel = r.cLevel,
 		variant = plain(r.variant, 0),
@@ -659,11 +713,35 @@ local function saveRecording(r, ending)
 		rateMod = r.rateMod,
 		seed = r.seed,
 		settings = r.settings,
-		env = finishEnvironment(r),
 		cursor = r.cursor,
 		recordedAt = os.time(),
+	}
+	-- the game's json.encode only puts newlines between values; strings are escaped
+	local lines = { MAGIC .. json.encode(header):gsub("\n", "") }
+	lines[#lines + 1] = "# pre\tdt"
+	for _, d in ipairs(r.preDts) do
+		lines[#lines + 1] = "pre\t" .. num(d)
+	end
+	lines[#lines + 1] = FRAME_COLUMNS
+	love.filesystem.createDirectory(DIR)
+	r.name = header.recordedAt .. "-" .. slug(metadata.songName)
+	r.path = DIR .. "/" .. r.name .. ".bbreplay"
+	r.file = love.filesystem.newFile(r.path, "w")
+	if not r.file then
+		log("replay: can't write " .. r.path, "warning")
+	end
+	r.pending = {}
+	writeMember(r, table.concat(lines, "\n") .. "\n")
+	r.flushedAt = 0
+end
+
+local function finishFile(r, ending)
+	local g = r.state
+	flushFrames(r)
+	local trailer = {
 		ending = ending,
-		duration = duration,
+		duration = r.lastT,
+		env = finishEnvironment(r),
 		result = {
 			misses = g.misses,
 			barelies = g.barelies,
@@ -672,25 +750,36 @@ local function saveRecording(r, ending)
 			maxCombo = g.maxCombo,
 		},
 	}
-	local data = encodeReplay(header, r.frames, r.preDts)
-	love.filesystem.createDirectory(DIR)
-	local path = DIR .. "/" .. header.recordedAt .. "-" .. slug(metadata.songName)
-		.. (ending == "results" and "" or "-" .. ending) .. ".bbreplay"
-	if love.filesystem.write(path, data) then
-		R.lastSaved = path
-		log("saved replay " .. path .. " (" .. #r.frames .. " frames, " .. #data .. " bytes)")
-	else
-		log("failed to write replay " .. path, "warning")
+	writeMember(r, "end\t" .. json.encode(trailer):gsub("\n", "") .. "\n")
+	if not r.file then
+		return
 	end
+	r.file:close()
+	local path = r.path
+	if ending ~= "results" then
+		path = DIR .. "/" .. r.name .. "-" .. ending .. ".bbreplay"
+		local base = love.filesystem.getSaveDirectory() .. "/"
+		local ok, err = os.rename(base .. r.path, base .. path)
+		if not ok then
+			log("replay: can't rename " .. r.path .. ": " .. tostring(err), "warning")
+			path = r.path
+		end
+	end
+	R.lastSaved = path
+	log("saved replay " .. path .. " (" .. r.count .. " frames)")
 end
 
 -- Once the play's Game state has been left: for the results screen, a restart
 -- (the new Game is already cs) or anything else.
 local function finishRecording(r)
 	local ending = r.state.results and "results" or cs.name == "Game" and "restart" or "quit"
-	if r.started and #r.frames > 0 and (ending == "results" or cfg.replaySaveUnfinished ~= false) then
-		saveRecording(r, ending)
+	if r.file and r.count > 0 and (ending == "results" or cfg.replaySaveUnfinished ~= false) then
+		finishFile(r, ending)
 		return
+	end
+	if r.file then
+		r.file:close()
+		love.filesystem.remove(r.path)
 	end
 	for _, id in pairs(r.hashIds) do
 		if hasher.pending[id] then
@@ -727,6 +816,7 @@ local function recordUpdate(self, dt)
 			rec.rateMod = self.rateMod
 			rec.endPaused = self.paused
 			rec.pendingReal = 0
+			startFile(rec)
 			reseed(rec.seed + 1)
 		end
 		return
@@ -770,7 +860,12 @@ local function recordUpdate(self, dt)
 	f.mx = mouse.rx or 0
 	f.my = mouse.ry or 0
 	rec.pendingReal = 0
-	rec.frames[#rec.frames + 1] = f
+	rec.count = rec.count + 1
+	rec.lastT = f.t
+	rec.pending[#rec.pending + 1] = encodeFrame(f)
+	if rec.realT - rec.flushedAt >= FLUSH_SECONDS then
+		flushFrames(rec)
+	end
 end
 
 -- --- replay ------------------------------------------------------------------
@@ -1426,7 +1521,8 @@ function Gamestate:init(...)
 					cLevel = cLevel,
 					variant = variant,
 					settings = captureSettings(),
-					frames = {},
+					count = 0,
+					lastT = 0,
 					pendingReal = 0,
 					realT = 0,
 					preDts = {},
@@ -2124,7 +2220,9 @@ function Player:drawOverlay()
 	if self.finished and not self.export then
 		local r = self.header.result or {}
 		local g = self.state
-		if self.desync == 0 and g.misses == r.misses and g.barelies == r.barelies then
+		if not self.header.result then
+			status = status .. "  - the recording has no result"
+		elseif self.desync == 0 and g.misses == r.misses and g.barelies == r.barelies then
 			status = status .. "  - matches the original"
 		else
 			status = status .. string.format("  - DESYNC: %s misses / %s barelies, original %s / %s",

@@ -82,14 +82,19 @@ when it was recorded.
 ### Replay files
 
 A `.bbreplay` is gzipped text (`zcat x.bbreplay | less`; edit, then `gzip -c >`
-it back). Line 1 is `SHELLYREPLAY4`, line 2 the header as one line of JSON
-(level, variant, rate mod, RNG seed, settings, result, environment hashes, the
+it back), written as the play goes. Line 1 is `SHELLYREPLAY5`, line 2 the
+header as one line of JSON (level, variant, rate mod, RNG seed, settings, the
 OS cursor image, ...). Lines starting with `#` are comments. Then:
 
 ```
 pre	<dt>
 f	<dt>	<t>	<beats>	<taps>	<angles>	<mx>	<my>	<events>	<inputs>	<mouse>
+end	<json>
 ```
+
+The `end` line is written when the play ends: how it ended, the result and
+the environment hashes. Without it (the game closed mid-play) the replay
+still plays, up to the last second or so before.
 
 `pre` lines are the dts the level's objects saw while it was loading, before
 it started. Each `f` line is one Game update, tab-separated:
@@ -110,7 +115,8 @@ Lists are comma-separated, `-` when empty. Numbers are written exactly (the
 shortest decimal that reads back as the same double), since judgements depend
 on the exact values. An edited replay plays back as edited; expect `DESYNC`
 when the outcome no longer matches the header's `result`.
-Older binary replays (`VACUREPLAY`, `SHELLYREPLAY3`) still load.
+Older replays (`SHELLYREPLAY4`, with everything in the header, and the binary
+`VACUREPLAY`, `SHELLYREPLAY3`) still load.
 
 Controls while watching: space pause, left/right seek 5s (shift: 1s), `,`/`.`
 step one recorded frame, `[`/`]` halve/double speed, F7 export, H hide the

@@ -89,7 +89,7 @@ end
 local function result(tag)
 	local p = ShellyReplay.player
 	local g = p.state
-	local r = p.header.result
+	local r = p.header.result or {}
 	L(tag, "replay misses", g.misses, "barelies", g.barelies, "hits", g.hits, "maxCombo", g.maxCombo,
 		"| orig", r.misses, r.barelies, r.hits, r.maxCombo, "| desync", p.desync, "pos", p.pos, "total", p.total, "| env", tostring(p.envDiff))
 end

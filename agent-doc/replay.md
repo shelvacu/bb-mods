@@ -2,7 +2,19 @@
 
 ## Format
 
-v4 (`SHELLYREPLAY4`) is gzipped text; the layout is in `../README.md`. Values
+v5 (`SHELLYREPLAY5`) is gzipped text; the layout is in `../README.md`. It's
+written while recording, so the end of a play doesn't pause to encode it: the
+header, magic and `pre` lines when the level starts, then the pending `f` lines
+every second of real time, then the `end` line, each as its own gzip member.
+love's `decompress` stops after the first member, so each member's header has
+an FEXTRA subfield `SR` holding the member's length (u32 LE); `gunzipMembers`
+walks them, dropping a truncated last one. A single plain member (an edited
+file, v4) is read whole. The `end` line's keys are merged into the header; a
+v5 file without one gets `ending = "incomplete"` and no `result`.
+v4 is the same text with `ending`, `duration`, `result` and `env` in the header
+and no `end` line.
+
+Values
 are what the hooks saw, unquantized; numbers are the shortest decimal that
 reads back as the same double, which playback needs (shader `time` is a sum
 of dts, judging depends on exact beats and angles). Inputs and mouse buttons
@@ -26,7 +38,7 @@ queries and mouse buttons, v1 also cursor positions.
 
 Changing the format means bumping the magic.
 
-The header's `ending` is `results`, `restart` or `quit` (missing before
+The header's `ending` is `results`, `restart`, `quit` or `incomplete` (missing before
 2026-11-07, when only finished plays were saved). A recording is finished when
 its Game state is left: in the `Gamestate:init` wrapper for a restart (the new
 Game is already `cs`), otherwise in the `love.update` wrapper. The last frame
@@ -54,7 +66,11 @@ the play. It defends against mistakes, not malice: nothing is signed.
 
 Hashing runs on one thread: the game and the mods once at startup (what's
 loaded, not what's on disk later), the level and costume from `Gamestate:init`.
-Saving waits for unfinished ones (up to 10 s each).
+Writing the `end` line waits for unfinished ones (up to 10 s each).
+
+`recordedAt` (and the file name) is when the level started. A quit or
+restarted play's file is renamed to add `-quit`/`-restart` (`os.rename` on the
+save dir's real path; love has no rename); an unsaved one is deleted.
 
 Watching re-hashes the level and compares it, the game, the game version and
 the enabled mods with the session's; differences go in the overlay (orange)
