@@ -18,6 +18,7 @@
 		"editorTextDifficulty": true,
 		"costumeDrawStick": true,
 		"decoIdMissing": true,
-		"jsonErrorPaths": true
+		"jsonErrorPaths": true,
+		"fastJson": true
 	}
 }

@@ -34,6 +34,7 @@ toggle("linuxDpi", "Ignore display scaling on Linux", "Otherwise e.g. 150% scali
 toggle("costumeDrawStick", "Per-costume paddle handle", "costume.json can set shellyDrawStick to false to hide the paddle handle.")
 toggle("decoIdMissing", "Fix decos without ids", "Give decos/textdecos saved with a blank id the id ID_MISSING (once per level), so they render.")
 toggle("jsonErrorPaths", "JSON error paths", "json.encode errors say where in the structure the bad value was.")
+toggle("fastJson", "Fast JSON loading", "Parse JSON (levels, charts, save data) with the native yyjson library.")
 
 imgui.SeparatorText("Editor")
 toggle("editorTextDifficulty", "Text variant difficulty", "A chart variant's difficulty can be free text (\"??\", \"EX\").")

@@ -1,0 +1,20 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+[[patches]]
+[patches.module]
+source = "fastjson.lua"
+name = "shelly-mods.fastjson"
+
+# lib/json.lua is also loaded by the level loading thread
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = "return json"
+position = "before"
+payload = '''
+json.decode = require("shelly-mods.fastjson").wrap(json.decode)
+'''
+match_indent = true
+times = 1

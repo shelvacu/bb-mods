@@ -56,3 +56,19 @@ Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissecti
 
 So any change to the update step sizes changes the judgements. This is why
 replay replays the recorded steps exactly.
+
+## fastJson
+
+- `lib/json.lua`'s decoder is rxi's, and accepts more than JSON: trailing
+  commas, anything `tonumber` reads (hex, `1e400` as inf), lone surrogates
+  (encoded as 3-byte sequences). Shipped levels use trailing commas and `-0`.
+- yyjson is read with only `ALLOW_TRAILING_COMMAS`; whatever else it rejects
+  falls back to the Lua decoder. yyjson reads `-0` as a signed integer 0, so
+  that case is turned back into -0.
+- `yyjson_doc_free` and the value accessors are inline in `yyjson.h`, so
+  `fastjson.lua` mirrors the `yyjson_val`/`yyjson_doc` layouts instead.
+- The tree is walked in one loop with an explicit stack; the recursive
+  version traced badly and was ~1.6x slower. The rest of the time is
+  creating Lua strings and tables (parsing is ~20% of it).
+- Checked by decoding all 706 JSON files in the game with both decoders and
+  deep-comparing (signed zero included).

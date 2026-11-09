@@ -10,16 +10,19 @@ updates as long as the code they anchor to doesn't move.
 
 ## Install
 
-Requires lovely-injector and Beatblock Plus to already be working. Then copy
-`shelly-mods` into the Beatblock `Mods` directory, keeping its name (its
-early config loading looks for that folder):
+Requires lovely-injector and Beatblock Plus to already be working. Build the
+mod with nix, which adds the native JSON library for Linux, Windows and macOS
+(`native/`), then copy it into the Beatblock `Mods` directory as `shelly-mods`
+(its early config loading looks for that folder):
 
 ```sh
-git clone https://git.uninsane.org/shelvacu/beatblock-mods
-cd beatblock-mods
+nix build git+https://git.uninsane.org/shelvacu/beatblock-mods#shelly-mods
 # on Linux native:
-cp -r shelly-mods ~/.local/share/beatblock/Mods/
+cp -rL --no-preserve=mode result ~/.local/share/beatblock/Mods/shelly-mods
 ```
+
+The `shelly-mods` folder in this repo also works on its own; without
+`native/` JSON is parsed in Lua as usual.
 
 Each feature is toggled in the mod's settings in the in-game Mods menu.
 Everything is on by default except `crankWindow`. Most toggles take effect
@@ -50,6 +53,7 @@ enabled state are kept. Other arguments go to the dissection's runner.
 | `playHistory` | Writes one JSON file per finished play into `savedata/shelly-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
 | `linuxDpi` | On Linux, ignores the display scale factor (e.g. 150% under XWayland), which otherwise renders the game bigger than its window so only the top-left shows. Same as `project.forceDPIScale = true` / `useDPIScale = false`, without editing `project.lua`. |
 | `ingameFps` | Appends an FPS readout to the in-game accuracy/miss counter. |
+| `fastJson` | Parses JSON (levels, charts, save data) with [yyjson](https://github.com/ibireme/yyjson) through LuaJIT's FFI, about 5x faster than the game's Lua parser. Anything yyjson rejects goes to the Lua parser, so its errors and what it accepts are unchanged. |
 | `jsonErrorPaths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
 | `replay` | Records the input of every play (`replayRecord`) into `savedata/shelly-replays/` (quit and restarted ones get `-quit`/`-restart` in the name, and can be turned off with `replaySaveUnfinished`), then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
 

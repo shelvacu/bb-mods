@@ -5,19 +5,19 @@
   let
     system = "x86_64-linux";
     dissection = beatblock-dissection.legacyPackages.${system};
-    inherit (dissection.pkgs) lib;
-    mods = lib.pipe (builtins.readDir ./.) [
-      (lib.filterAttrs (name: type: type == "directory" && builtins.pathExists ./${name}/mod.json))
-      (builtins.mapAttrs (name: _: builtins.path {
-        path = ./${name};
-        name = "beatblock-mod-${name}";
-      }))
-    ];
+    pkgs = dissection.pkgs;
+    native = pkgs.callPackage ./native.nix { };
+    shelly-mods = pkgs.runCommand "shelly-mods" { } ''
+      cp -r ${./shelly-mods} $out
+      chmod u+w $out
+      cp -r ${native} $out/native
+    '';
   in
   {
     packages.${system} = {
       default = self.packages.${system}.beatblock;
-      beatblock = dissection.beatblock.modded.override { bbpMods = mods; };
+      inherit native shelly-mods;
+      beatblock = dissection.beatblock.modded.override { bbpMods = { inherit shelly-mods; }; };
     };
   };
 }

@@ -24,7 +24,11 @@ export HOME=$W/home XDG_DATA_HOME=$W/home/.local/share XDG_CONFIG_HOME=$W/home/.
 MODS=$XDG_DATA_HOME/beatblock/Mods
 rm -rf "$MODS"; mkdir -p "$MODS"
 cp -r "$W/bbp" "$MODS/BeatblockPlus"; rm -rf "$MODS/BeatblockPlus/.git"
-for m in "$@"; do cp -r "$m" "$MODS/"; done
+# nix store paths lose their hash prefix
+for m in "$@"; do
+  d=$MODS/$(basename "$m" | sed -E 's/^[0-9a-z]{32}-//')
+  cp -r "$m" "$d"; chmod -R u+w "$d"
+done
 [[ ${NOBOT:-} ]] || cp -r "$HERE/bot" "$MODS/aaa-bot"
 
 cat > "$W/inner.sh" <<IN
