@@ -44,8 +44,10 @@ Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EX
   everything: the system registry's glibc doesn't match love's.
 - love links glibc 2.42 but openal drags in an alsa-lib needing 2.43, hence
   alsa-lib on `LD_LIBRARY_PATH`.
-- Preload lovely **only** into love. In bash/Xvfb/gdb's shell it panics
-  ("failed to initiate panic"). gdb needs `set startup-with-shell off`.
+- lovely is linked into love (`beatblock-modded`'s `love`: patchelf
+  `--add-needed`), not `LD_PRELOAD`ed: preloaded, it gets inherited by every
+  subprocess (shells, zenity for the crash dialog) and panics there
+  ("failed to initiate panic", or `libluajit-5.1.so.2: cannot open`).
 - `bot/lovely/shaders.toml` swaps every shader for a passthrough
   (`BOT_ALLSHADERS=1`, the default). Colours and effects are then wrong, but
   gameplay is fine. Under GLES the game's shaders failed or crashed llvmpipe;
@@ -61,7 +63,6 @@ Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EX
   `BOT_LEVEL=<dir>/`) and pass `BOT_REALSHADERS=iTexel`. Mesa rejects the
   `#extension GL_GOOGLE_cpp_style_line_directive` that compute-shader-tools
   emits (it ends up after love's header), so `shaders.toml` strips it and the
-  `#line`s before compiling. Subprocesses from inside the game (`io.popen`)
-  panic, because the shell gets lovely's `LD_PRELOAD` too.
+  `#line`s before compiling.
 - `pkill -f <pattern>` kills the tool's own shell if the pattern is in its
   command line; use `kill.sh`.

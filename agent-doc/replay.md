@@ -113,7 +113,8 @@ where it came from. It's captured once at level start.
   the target, hence `drawScale`.
 - Subprocesses (`gsettings`, `busctl`, `ls`) run with `LD_PRELOAD` unset
   around `io.popen` (FFI `unsetenv`/`setenv`), because lovely panics in a
-  shell.
+  shell. Our nix build links lovely instead, but the usual Linux lovely setup
+  preloads it.
 - The image is the cursor `default` (SDL3's name), else `left_ptr` (SDL2), in
   `<icon dir>/<theme>/cursors/`, following `index.theme`'s `Inherits`, and of
   that file the first image at the nominal size closest to the target, as
