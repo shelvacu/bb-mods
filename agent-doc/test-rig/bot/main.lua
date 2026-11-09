@@ -170,7 +170,7 @@ function love.update(d)
 			love.filesystem.write(LEVEL .. "tamper.txt", "not in the recording")
 		end
 		-- a finished play is saved after the Results state starts
-		local path = watchPath or R.lastSaved
+		local path = os.getenv("BOT_WATCH") or watchPath or R.lastSaved
 		R.queue = function() R.watchFile(path) end
 		setPhase("watch")
 	elseif phase == "watch" and p and p.started then

@@ -72,8 +72,40 @@ where it was cut short (paused, if it was quit from the pause menu). The judgeme
 the replay runs. Each replay also records hashes of the level's and costume's
 files, the game's files and every mod, plus versions, all options, window mode
 and controllers; watching one warns if the level, game or mods differ from
-when it was recorded. Delta-encoded and zlib'd, a play costs about 8 bytes per
-frame, so ~30KB for two minutes at 30fps.
+when it was recorded.
+
+### Replay files
+
+A `.bbreplay` is gzipped text (`zcat x.bbreplay | less`; edit, then `gzip -c >`
+it back). Line 1 is `SHELLYREPLAY4`, line 2 the header as one line of JSON
+(level, variant, rate mod, RNG seed, settings, result, environment hashes, the
+OS cursor image, ...). Lines starting with `#` are comments. Then:
+
+```
+pre	<dt>
+f	<dt>	<t>	<beats>	<taps>	<angles>	<mx>	<my>	<events>	<inputs>	<mouse>
+```
+
+`pre` lines are the dts the level's objects saw while it was loading, before
+it started. Each `f` line is one Game update, tab-separated:
+
+| Column | |
+| --- | --- |
+| `dt` | the update's dt, in 60ths of a second |
+| `t` | real seconds since the level started (only used for the timeline) |
+| `beats` | the beat read off the song, each time it was read |
+| `taps` | each tap-input check: 0 nothing, 1 pressed, 2 released, 3 both |
+| `angles` | Cranky's angle in degrees, each time the player updated |
+| `mx`, `my` | the cursor in game pixels (600x360) after the update |
+| `events` | `pause`, `resume`, `extPause` (paused between updates, e.g. by the window losing focus) |
+| `inputs` | each `kind:name` maininput query that returned true, e.g. `pressed:back` |
+| `mouse` | `pressed,altpress,wheelX,wheelY` after the mouse update |
+
+Lists are comma-separated, `-` when empty. Numbers are written exactly (the
+shortest decimal that reads back as the same double), since judgements depend
+on the exact values. An edited replay plays back as edited; expect `DESYNC`
+when the outcome no longer matches the header's `result`.
+Older binary replays (`VACUREPLAY`, `SHELLYREPLAY3`) still load.
 
 Controls while watching: space pause, left/right seek 5s (shift: 1s), `,`/`.`
 step one recorded frame, `[`/`]` halve/double speed, F7 export, H hide the

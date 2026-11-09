@@ -14,16 +14,17 @@ local cfg = mod.config
 local osCursor = love.filesystem.load(mod.path .. "/replay/oscursor.lua")()
 
 local DIR = "savedata/shelly-replays"
-local MAGIC = "SHELLYREPLAY3\n"
--- v2 has no maininput queries or mouse buttons/wheel, v1 no cursor positions.
--- Replays from before the rename start with VACUREPLAY.
-local MAGIC_VERSIONS = {
-	[MAGIC] = 3,
+local MAGIC = "SHELLYREPLAY4\n"
+-- The old binary format. v2 has no maininput queries or mouse buttons/wheel,
+-- v1 no cursor positions.
+local BINARY_VERSIONS = {
+	["SHELLYREPLAY3\n"] = 3,
 	["VACUREPLAY3\n"] = 3,
 	["VACUREPLAY2\n"] = 2,
 	["VACUREPLAY1\n"] = 1,
 }
 local INPUT_KINDS = { "pressed", "released", "down" }
+local FRAME_COLUMNS = "# f\tdt\tt\tbeats\ttaps\tangles\tmx\tmy\tevents\tinputs\tmouse"
 local BEAT_Q = 1e6
 local ANGLE_Q = 1024
 local MOUSE_Q = 16
@@ -42,76 +43,136 @@ end
 
 -- --- codec -------------------------------------------------------------------
 
-local function putU(buf, n)
-	while n >= 128 do
-		buf[#buf + 1] = string.char(n % 128 + 128)
-		n = math.floor(n / 128)
+-- the shortest decimal that reads back as exactly x
+local function num(x)
+	if x == math.floor(x) and math.abs(x) < 2 ^ 53 then
+		return string.format("%d", x)
 	end
-	buf[#buf + 1] = string.char(n)
+	for p = 15, 16 do
+		local str = string.format("%." .. p .. "g", x)
+		if tonumber(str) == x then
+			return str
+		end
+	end
+	return string.format("%.17g", x)
 end
 
-local function putS(buf, n)
-	putU(buf, n >= 0 and n * 2 or -n * 2 - 1)
+local function list(t)
+	if #t == 0 then
+		return "-"
+	end
+	local out = {}
+	for i, v in ipairs(t) do
+		out[i] = type(v) == "number" and num(v) or v
+	end
+	return table.concat(out, ",")
 end
 
-local ffi = require("ffi")
-local dbuf = ffi.new("double[1]")
-
--- exact, since level shaders' `time` uniform is the sum of the dts
-local function putD(buf, x)
-	dbuf[0] = x
-	buf[#buf + 1] = ffi.string(dbuf, 8)
-end
-
-local function encodeFrames(frames, preDts)
-	local buf = {}
-	putU(buf, #preDts)
+local function encodeReplay(header, frames, preDts)
+	-- the game's json.encode only puts newlines between values; strings are escaped
+	local lines = { MAGIC .. json.encode(header):gsub("\n", "") }
+	lines[#lines + 1] = "# pre\tdt"
 	for _, d in ipairs(preDts) do
-		putD(buf, d)
+		lines[#lines + 1] = "pre\t" .. num(d)
 	end
-	local pdt, pb1, pb2, pa, pmx, pmy = 0, 0, 0, 0, 0, 0
+	lines[#lines + 1] = FRAME_COLUMNS
 	for _, f in ipairs(frames) do
+		local events = {}
+		if f.pause then
+			events[#events + 1] = "pause"
+		end
+		if f.resume then
+			events[#events + 1] = "resume"
+		end
+		if f.extPause then
+			events[#events + 1] = "extPause"
+		end
 		local mb = f.mb
 		local hasMb = mb[1] ~= 0 or mb[2] ~= 0 or mb[3] ~= 0 or mb[4] ~= 0
-		putU(buf, #f.beats + #f.taps * 8 + #f.angles * 64
-			+ (f.pause and 512 or 0) + (f.resume and 1024 or 0) + (f.extPause and 2048 or 0)
-			+ (#f.inputs > 0 and 4096 or 0) + (hasMb and 8192 or 0))
-		putS(buf, f.dtq - pdt)
-		pdt = f.dtq
-		putS(buf, f.rq - f.dtq)
-		putD(buf, f.dt)
-		for _, b in ipairs(f.beats) do
-			putS(buf, b - (2 * pb1 - pb2))
-			pb2, pb1 = pb1, b
+		lines[#lines + 1] = table.concat({
+			"f", num(f.dt), num(f.t), list(f.beats), list(f.taps), list(f.angles), num(f.mx), num(f.my),
+			list(events), list(f.inputs), hasMb and list(mb) or "-",
+		}, "\t")
+	end
+	lines[#lines + 1] = ""
+	return love.data.compress("string", "gzip", table.concat(lines, "\n"), 9)
+end
+
+local function splitList(str, conv)
+	local out = {}
+	if str ~= "-" then
+		for v in str:gmatch("[^,]+") do
+			out[#out + 1] = conv and assert(conv(v), "bad number " .. v) or v
 		end
-		for _, t in ipairs(f.taps) do
-			putU(buf, t)
-		end
-		for _, a in ipairs(f.angles) do
-			putS(buf, a - pa)
-			pa = a
-		end
-		putS(buf, f.mxq - pmx)
-		putS(buf, f.myq - pmy)
-		pmx, pmy = f.mxq, f.myq
-		if #f.inputs > 0 then
-			putU(buf, #f.inputs)
-			for _, c in ipairs(f.inputs) do
-				putU(buf, c)
+	end
+	return out
+end
+
+local function decodeText(text)
+	local header
+	local preDts, frames = {}, {}
+	local n = 0
+	for line in text:gmatch("([^\n]*)\n?") do
+		n = n + 1
+		if n == 2 then
+			header = json.decode(line)
+		elseif n > 2 and line ~= "" and line:sub(1, 1) ~= "#" then
+			local c = {}
+			for v in (line .. "\t"):gmatch("([^\t]*)\t") do
+				c[#c + 1] = v
 			end
-		end
-		if hasMb then
-			for i = 1, 4 do
-				putS(buf, mb[i])
+			local ok, err = pcall(function()
+				if c[1] == "pre" then
+					preDts[#preDts + 1] = assert(tonumber(c[2]))
+				elseif c[1] == "f" then
+					assert(#c == 11, "expected 11 columns")
+					local events = {}
+					for _, e in ipairs(splitList(c[9])) do
+						events[e] = true
+					end
+					local f = {
+						dt = assert(tonumber(c[2])),
+						t = assert(tonumber(c[3])),
+						beats = splitList(c[4], tonumber),
+						taps = splitList(c[5], tonumber),
+						angles = splitList(c[6], tonumber),
+						mx = assert(tonumber(c[7])),
+						my = assert(tonumber(c[8])),
+						pause = events.pause,
+						resume = events.resume,
+						extPause = events.extPause,
+						inputs = { pressed = {}, released = {}, down = {} },
+						mb = { 0, 0, 0, 0 },
+					}
+					for _, q in ipairs(splitList(c[10])) do
+						local kind, name = q:match("^(%a+):(.+)$")
+						assert(kind and f.inputs[kind], "bad input " .. q)
+						f.inputs[kind][name] = true
+					end
+					if c[11] ~= "-" then
+						f.mb = splitList(c[11], tonumber)
+						assert(#f.mb == 4, "expected 4 mouse values")
+					end
+					frames[#frames + 1] = f
+				else
+					error("unknown line type " .. c[1])
+				end
+			end)
+			if not ok then
+				error("line " .. n .. ": " .. tostring(err), 0)
 			end
 		end
 	end
-	return table.concat(buf)
+	return header, frames, preDts
 end
 
 local NO_INPUTS = { pressed = {}, released = {}, down = {} }
 
--- `inputNames` is nil before v3. Returns the frames and (v3) the pre-start dts.
+local ffi = require("ffi")
+local dbuf = ffi.new("double[1]")
+
+-- The old binary format. `inputNames` is nil before v3. Returns the frames and
+-- (v3) the pre-start dts.
 local function decodeFrames(s, count, hasMouse, inputNames)
 	local pos = 1
 	local function d()
@@ -229,8 +290,22 @@ local function plain(v, depth)
 end
 
 local function parseReplay(data)
+	if data:sub(1, 2) == "\31\139" then
+		local ok, text = pcall(love.data.decompress, "string", "gzip", data)
+		if not ok then
+			return nil, "bad replay file: " .. tostring(text)
+		end
+		if text:sub(1, #MAGIC) ~= MAGIC then
+			return nil, "not a replay file"
+		end
+		local ok2, header, frames, preDts = pcall(decodeText, text)
+		if not ok2 then
+			return nil, "bad replay: " .. tostring(header)
+		end
+		return header, frames, preDts
+	end
 	local magicEnd = data:find("\n", 1, true)
-	local version = magicEnd and MAGIC_VERSIONS[data:sub(1, magicEnd)]
+	local version = magicEnd and BINARY_VERSIONS[data:sub(1, magicEnd)]
 	if not version then
 		return nil, "not a replay file"
 	end
@@ -572,13 +647,10 @@ end
 
 local function saveRecording(r, ending)
 	local g = r.state
-	local duration = 0
-	for _, f in ipairs(r.frames) do
-		duration = duration + f.rq / US
-	end
+	local duration = #r.frames > 0 and r.frames[#r.frames].t or 0
 	local metadata = g.level and g.level.metadata or {}
 	local header = {
-		version = 3,
+		version = 4,
 		level = r.level,
 		cLevel = r.cLevel,
 		variant = plain(r.variant, 0),
@@ -591,8 +663,6 @@ local function saveRecording(r, ending)
 		cursor = r.cursor,
 		recordedAt = os.time(),
 		ending = ending,
-		frames = #r.frames,
-		inputNames = r.inputNames,
 		duration = duration,
 		result = {
 			misses = g.misses,
@@ -602,14 +672,13 @@ local function saveRecording(r, ending)
 			maxCombo = g.maxCombo,
 		},
 	}
-	local blob = love.data.compress("string", "zlib", encodeFrames(r.frames, r.preDts), 9)
+	local data = encodeReplay(header, r.frames, r.preDts)
 	love.filesystem.createDirectory(DIR)
 	local path = DIR .. "/" .. header.recordedAt .. "-" .. slug(metadata.songName)
 		.. (ending == "results" and "" or "-" .. ending) .. ".bbreplay"
-	local headerJson = json.encode(header)
-	if love.filesystem.write(path, MAGIC .. #headerJson .. "\n" .. headerJson .. blob) then
+	if love.filesystem.write(path, data) then
 		R.lastSaved = path
-		log("saved replay " .. path .. " (" .. #r.frames .. " frames, " .. #blob .. " bytes)")
+		log("saved replay " .. path .. " (" .. #r.frames .. " frames, " .. #data .. " bytes)")
 	else
 		log("failed to write replay " .. path, "warning")
 	end
@@ -619,7 +688,7 @@ end
 -- (the new Game is already cs) or anything else.
 local function finishRecording(r)
 	local ending = r.state.results and "results" or cs.name == "Game" and "restart" or "quit"
-	if r.started and not r.broken and #r.frames > 0 and (ending == "results" or cfg.replaySaveUnfinished ~= false) then
+	if r.started and #r.frames > 0 and (ending == "results" or cfg.replaySaveUnfinished ~= false) then
 		saveRecording(r, ending)
 		return
 	end
@@ -676,19 +745,14 @@ local function recordUpdate(self, dt)
 		sampleMb()
 	end
 	rec.cur = f
-	for k, kind in ipairs(INPUT_KINDS) do
+	for _, kind in ipairs(INPUT_KINDS) do
 		local base = maininput[kind]
 		maininput[kind] = function(m, name)
 			local v = base(m, name)
-			if v and not f.inputSeen[kind .. name] then
-				f.inputSeen[kind .. name] = true
-				local idx = rec.inputIndex[name]
-				if not idx then
-					idx = #rec.inputNames + 1
-					rec.inputNames[idx] = name
-					rec.inputIndex[name] = idx
-				end
-				f.inputs[#f.inputs + 1] = (idx - 1) * 3 + k - 1
+			local q = kind .. ":" .. name
+			if v and not f.inputSeen[q] then
+				f.inputSeen[q] = true
+				f.inputs[#f.inputs + 1] = q
 			end
 			return v
 		end
@@ -701,14 +765,11 @@ local function recordUpdate(self, dt)
 	f.resume = wasPaused and not self.paused
 	rec.endPaused = self.paused
 	f.dt = dt
-	f.dtq = round(dt * US / 60)
-	f.rq = round(rec.pendingReal * US)
-	f.mxq = round((mouse.rx or 0) * MOUSE_Q)
-	f.myq = round((mouse.ry or 0) * MOUSE_Q)
+	rec.realT = rec.realT + rec.pendingReal
+	f.t = round(rec.realT * US) / US
+	f.mx = mouse.rx or 0
+	f.my = mouse.ry or 0
 	rec.pendingReal = 0
-	if #f.beats > 7 or #f.taps > 7 or #f.angles > 7 then
-		rec.broken = true
-	end
 	rec.frames[#rec.frames + 1] = f
 end
 
@@ -1266,7 +1327,7 @@ end
 function R.beatHook()
 	if rec and rec.cur and cs == rec.state then
 		local b = rec.cur.beats
-		b[#b + 1] = round(cs.cBeat * BEAT_Q)
+		b[#b + 1] = cs.cBeat
 	end
 	local p = R.player
 	if p and p.cur then
@@ -1286,7 +1347,7 @@ function R.angleHook(pl)
 	end
 	if rec and rec.cur and cs == rec.state then
 		local a = rec.cur.angles
-		a[#a + 1] = round(pl.angle * ANGLE_Q)
+		a[#a + 1] = pl.angle
 	end
 	local p = R.player
 	if p and p.cur then
@@ -1367,8 +1428,7 @@ function Gamestate:init(...)
 					settings = captureSettings(),
 					frames = {},
 					pendingReal = 0,
-					inputNames = {},
-					inputIndex = {},
+					realT = 0,
 					preDts = {},
 				}
 				startTreeHashes(rec)

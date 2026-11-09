@@ -2,27 +2,29 @@
 
 ## Format
 
-`"SHELLYREPLAY3\n"` (`VACUREPLAY3`, v2 and v1, from before the rename, still load; v2 lacks maininput queries and mouse
-buttons/wheel, v1 also cursor positions), then the header length as decimal, `"\n"`, the header
-JSON (song, variant, rate, seed, settings, result, `inputNames`, ...), then a zlib blob of
-frames.
+v4 (`SHELLYREPLAY4`) is gzipped text; the layout is in `../README.md`. Values
+are what the hooks saw, unquantized; numbers are the shortest decimal that
+reads back as the same double, which playback needs (shader `time` is a sum
+of dts, judging depends on exact beats and angles). Inputs and mouse buttons
+are read by level objects directly: c-me_b-me's CharacterSelect
+(`p2control`), an in-level pause menu's OptionsList (menu keys, wheel,
+clicks), RadialList. `mouse` is `pressed`, `altpress`, `sxInteger`,
+`syInteger` right after the game's `mouse:update` (which `Gamestate.update`
+starts with).
 
-There is one frame per Game-state update after the level starts. Each frame
-holds `dt`, the real time delta (µs), lists of beats, taps and angles,
-pause/resume/extPause flags, and (v2) `mouse.rx`/`ry` after the update, ×16 deltas. Fields are zigzag varints. Beats are ×1e6
-with a second-order predictor. Angles are ×1024 deltas. The per-frame flags
-varint is
-`#beats + #taps*8 + #angles*64 + pause*512 + resume*1024 + extPause*2048 + hasInputs*4096 + hasMouseButtons*8192`.
-v3 starts the blob with the pre-start dts (count, then raw doubles), adds each
-frame's exact dt (raw double, after the real-time delta), and, when flagged, the maininput queries that returned true during the
-update (count, then `(nameIndex-1)*3 + kind` with kind 0/1/2 =
-pressed/released/down, names in the header's `inputNames`), and `mouse.pressed`,
-`altpress`, `sxInteger`, `syInteger` right after the game's `mouse:update`
-(which `Gamestate.update` starts with). Level objects
-read these directly: c-me_b-me's CharacterSelect (`p2control`), an in-level
-pause menu's OptionsList (menu keys, wheel, clicks), RadialList.
+Older replays are binary and still load (`decodeFrames`):
+`"SHELLYREPLAY3\n"` / `"VACUREPLAY3\n"` (2 and 1 too), the header length in
+decimal, `"\n"`, the header JSON, then a zlib blob of zigzag varints: v3 starts
+with the pre-start dts (count, raw doubles), then per frame a flags varint
+(`#beats + #taps*8 + #angles*64 + pause*512 + resume*1024 + extPause*2048 +
+hasInputs*4096 + hasMouseButtons*8192`), dt in µs (delta), real time in µs
+(delta from dt), the exact dt (raw double, v3), beats ×1e6 with a second-order
+predictor, taps, angles ×1024 deltas, `mouse.rx`/`ry` ×16 deltas (v2+), then if
+flagged the maininput queries (count, `(nameIndex-1)*3 + kind`, names in the
+header's `inputNames`) and the 4 mouse button values. v2 lacks maininput
+queries and mouse buttons, v1 also cursor positions.
 
-Changing any of this means bumping the magic.
+Changing the format means bumping the magic.
 
 The header's `ending` is `results`, `restart` or `quit` (missing before
 2026-11-07, when only finished plays were saved). A recording is finished when
