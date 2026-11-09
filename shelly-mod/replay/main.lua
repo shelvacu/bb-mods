@@ -793,37 +793,42 @@ end
 local baseUpdate = Gamestate.update
 
 local function recordUpdate(self, dt)
+	local r = rec
 	local wasPending, wasPaused = self.startPending, self.paused
-	if not rec.started then
+	if not r.started then
 		baseUpdate(self, dt)
+		-- restarted: Gamestate:init already finished r
+		if rec ~= r then
+			return
+		end
 		-- the level's entities exist (and see dt) from the update the level data arrives in
 		if self.level then
-			rec.preDts[#rec.preDts + 1] = dt
+			r.preDts[#r.preDts + 1] = dt
 		end
 		if wasPending and not self.startPending then
-			rec.started = true
-			rec.env = captureEnvironment(self)
+			r.started = true
+			r.env = captureEnvironment(self)
 			-- otherwise the game hides the OS cursor and draws its own
 			local opts = savedata.options.game
 			if opts.cursorMode == "default" and opts.circleSnap == "disabled" then
 				local ok, c = pcall(osCursor.capture)
 				if ok then
-					rec.cursor = c
+					r.cursor = c
 				else
 					log("replay: couldn't capture the OS cursor: " .. tostring(c), "warning")
 				end
 			end
-			rec.rateMod = self.rateMod
-			rec.endPaused = self.paused
-			rec.pendingReal = 0
-			startFile(rec)
-			reseed(rec.seed + 1)
+			r.rateMod = self.rateMod
+			r.endPaused = self.paused
+			r.pendingReal = 0
+			startFile(r)
+			reseed(r.seed + 1)
 		end
 		return
 	end
 
 	local f = newFrame()
-	f.extPause = wasPaused and not rec.endPaused
+	f.extPause = wasPaused and not r.endPaused
 	local function sampleMb()
 		f.mb = { mouse.pressed or 0, mouse.altpress or 0, mouse.sxInteger or 0, mouse.syInteger or 0 }
 	end
@@ -834,7 +839,7 @@ local function recordUpdate(self, dt)
 		mouseUpdate(...)
 		sampleMb()
 	end
-	rec.cur = f
+	r.cur = f
 	for _, kind in ipairs(INPUT_KINDS) do
 		local base = maininput[kind]
 		maininput[kind] = function(m, name)
@@ -850,21 +855,24 @@ local function recordUpdate(self, dt)
 	baseUpdate(self, dt)
 	maininput.pressed, maininput.released, maininput.down = nil, nil, nil
 	mouse.update = mouseUpdate
-	rec.cur = nil
+	r.cur = nil
+	if rec ~= r then
+		return
+	end
 	f.pause = (not wasPaused) and self.paused
 	f.resume = wasPaused and not self.paused
-	rec.endPaused = self.paused
+	r.endPaused = self.paused
 	f.dt = dt
-	rec.realT = rec.realT + rec.pendingReal
-	f.t = round(rec.realT * US) / US
+	r.realT = r.realT + r.pendingReal
+	f.t = round(r.realT * US) / US
 	f.mx = mouse.rx or 0
 	f.my = mouse.ry or 0
-	rec.pendingReal = 0
-	rec.count = rec.count + 1
-	rec.lastT = f.t
-	rec.pending[#rec.pending + 1] = encodeFrame(f)
-	if rec.realT - rec.flushedAt >= FLUSH_SECONDS then
-		flushFrames(rec)
+	r.pendingReal = 0
+	r.count = r.count + 1
+	r.lastT = f.t
+	r.pending[#r.pending + 1] = encodeFrame(f)
+	if r.realT - r.flushedAt >= FLUSH_SECONDS then
+		flushFrames(r)
 	end
 end
 
