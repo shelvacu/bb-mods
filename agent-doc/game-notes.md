@@ -17,6 +17,9 @@ Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissecti
   BBP's live table. Files loaded in threads (`threads/loadLevel.lua` loads
   `lib/json.lua` and `obj/LevelManager.lua`) have no `ShellyMods` global, so
   their patches use `(ShellyMods or require("shelly-mods"))`.
+- `caseInsensitivePaths` wraps love's path-taking functions per Lua state, so
+  the threads install it too. Fallback lookups only happen on misses (a few
+  dozen per session, e.g. the built-in levels' missing `level.json`).
 
 ## Main loop
 

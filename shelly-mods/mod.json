@@ -19,6 +19,7 @@
 		"costumeDrawStick": true,
 		"decoIdMissing": true,
 		"jsonErrorPaths": true,
-		"fastJson": true
+		"fastJson": true,
+		"caseInsensitivePaths": true
 	}
 }
