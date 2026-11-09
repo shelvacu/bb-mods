@@ -21,7 +21,7 @@ payload = '''
 local tempPaddleDistance = p.paddleDistance
 
 local drawStick
-if costume.shellyDrawStick == nil or not ShellyMods.config.costumeDrawStick then
+if costume.shellyDrawStick == nil or not ShellyMod.config.costumeDrawStick then
 	drawStick = true
 else
 	drawStick = costume.shellyDrawStick

@@ -75,7 +75,7 @@ end
 
 function mouse:getAdjustedPosition()
 	local reportedX, reportedY = love.mouse.getPosition()
-	if not ShellyMods.config.crankWindow then
+	if not ShellyMod.config.crankWindow then
 		return reportedX, reportedY
 	end
 	if reportedX == self.lastReportedX and reportedY == self.lastReportedY then

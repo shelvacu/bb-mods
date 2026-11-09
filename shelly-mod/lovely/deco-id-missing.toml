@@ -14,7 +14,7 @@ target = "obj/LevelManager.lua"
 pattern = "return level, events, saveboth -- return if it got upgraded to force saveBothFiles"
 position = "before"
 payload = '''
-if (ShellyMods or require("shelly-mods")).config.decoIdMissing then
+if (ShellyMod or require("shelly-mod")).config.decoIdMissing then
 	if level.properties.shellyFeatures == nil then
 		level.properties.shellyFeatures = {}
 	end

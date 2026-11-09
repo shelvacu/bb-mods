@@ -33,12 +33,12 @@ do
 			} shelly_yyjson_doc;
 			shelly_yyjson_doc *yyjson_read_opts(const char *dat, size_t len, uint32_t flg, const void *alc, void *err);
 		]])
-		return ffi.load(require("lovely").mod_dir .. "/shelly-mods/native/" .. rel)
+		return ffi.load(require("lovely").mod_dir .. "/shelly-mod/native/" .. rel)
 	end)
 	if ok then
 		lib = res
 	else
-		print("shelly-mods: fast json unavailable: " .. tostring(res))
+		print("shelly-mod: fast json unavailable: " .. tostring(res))
 	end
 end
 M.available = lib ~= nil
@@ -145,7 +145,7 @@ function M.wrap(luaDecode)
 		return luaDecode
 	end
 	return function(str)
-		if type(str) == "string" and (ShellyMods or require("shelly-mods")).config.fastJson then
+		if type(str) == "string" and (ShellyMod or require("shelly-mod")).config.fastJson then
 			local ok, res = M.decode(str)
 			if ok then
 				return res

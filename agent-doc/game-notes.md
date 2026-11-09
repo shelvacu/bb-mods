@@ -11,12 +11,12 @@ Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissecti
 - `mod.json` `config` holds settings; `config.lua` edits them with BBP's imgui
   helpers. Read them at runtime via `bbp.loader.mods[id].config`.
 - Lovely only loads patches of enabled mods, and BBP reads config after most
-  of `love.load`. `shelly-mods`' toggles are `ShellyMods.config`, loaded from
-  `conf.lua` by the lovely module `shelly-mods` (`early.lua`), which reads
-  `<lovely.mod_dir>/shelly-mods/{mod,config}.json` itself; `main.lua` swaps in
+  of `love.load`. `shelly-mod`'s toggles are `ShellyMod.config`, loaded from
+  `conf.lua` by the lovely module `shelly-mod` (`early.lua`), which reads
+  `<lovely.mod_dir>/shelly-mod/{mod,config}.json` itself; `main.lua` swaps in
   BBP's live table. Files loaded in threads (`threads/loadLevel.lua` loads
-  `lib/json.lua` and `obj/LevelManager.lua`) have no `ShellyMods` global, so
-  their patches use `(ShellyMods or require("shelly-mods"))`.
+  `lib/json.lua` and `obj/LevelManager.lua`) have no `ShellyMod` global, so
+  their patches use `(ShellyMod or require("shelly-mod"))`.
 - `caseInsensitivePaths` wraps love's path-taking functions per Lua state, so
   the threads install it too. Fallback lookups only happen on misses (a few
   dozen per session, e.g. the built-in levels' missing `level.json`).

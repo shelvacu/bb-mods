@@ -19,7 +19,7 @@ end
 '''
 position = "after"
 payload = '''
-if ShellyMods.config.playHistory then
+if ShellyMod.config.playHistory then
 	local filteredMetadata = {}
 	for k, v in pairs(self.level.metadata) do
 		if k ~= "loadedImagedata" then

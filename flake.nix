@@ -7,8 +7,8 @@
     dissection = beatblock-dissection.legacyPackages.${system};
     pkgs = dissection.pkgs;
     native = pkgs.callPackage ./native.nix { };
-    shelly-mods = pkgs.runCommand "shelly-mods" { } ''
-      cp -r ${./shelly-mods} $out
+    shelly-mod = pkgs.runCommand "shelly-mod" { } ''
+      cp -r ${./shelly-mod} $out
       chmod u+w $out
       cp -r ${native} $out/native
     '';
@@ -16,8 +16,8 @@
   {
     packages.${system} = {
       default = self.packages.${system}.beatblock;
-      inherit native shelly-mods;
-      beatblock = dissection.beatblock.modded.override { bbpMods = { inherit shelly-mods; }; };
+      inherit native shelly-mod;
+      beatblock = dissection.beatblock.modded.override { bbpMods = { inherit shelly-mod; }; };
     };
   };
 }

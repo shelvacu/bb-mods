@@ -117,7 +117,7 @@ end
 local baseInitialize = GameManager.initialize
 function GameManager:initialize(params)
 	baseInitialize(self, params)
-	if ShellyMods.config.crankWindow then
+	if ShellyMod.config.crankWindow then
 		self:setWindowPositionFromPlayer()
 	end
 end
@@ -125,7 +125,7 @@ end
 local baseDraw = GameManager.draw
 function GameManager:draw()
 	baseDraw(self)
-	if ShellyMods.config.crankWindow then
+	if ShellyMod.config.crankWindow then
 		self:setWindowPositionFromPlayer()
 	end
 end

@@ -5,13 +5,13 @@ dump_lua = true
 [[patches]]
 [patches.module]
 source = "early.lua"
-name = "shelly-mods"
+name = "shelly-mod"
 
 [[patches]]
 [patches.pattern]
 target = "conf.lua"
 pattern = "function love.conf(t)"
 position = "after"
-payload = 'require("shelly-mods")'
+payload = 'require("shelly-mod")'
 match_indent = true
 times = 1

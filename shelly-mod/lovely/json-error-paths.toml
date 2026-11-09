@@ -21,7 +21,7 @@ payload = '''
 local encodePath = {}
 
 local function strpath()
-	if not (ShellyMods or require("shelly-mods")).config.jsonErrorPaths then
+	if not (ShellyMod or require("shelly-mod")).config.jsonErrorPaths then
 		return ""
 	elseif #encodePath == 0 then
 		return " at root"
@@ -173,7 +173,7 @@ position = "at"
 payload = '''
 -- Encode
 local arraySortingfunc = sortingfunc
-if type(val[1]) ~= "table" and not (ShellyMods or require("shelly-mods")).config.jsonErrorPaths then
+if type(val[1]) ~= "table" and not (ShellyMod or require("shelly-mod")).config.jsonErrorPaths then
 	arraySortingfunc = nil
 end
 for i, v in pairsByVal(val, arraySortingfunc) do

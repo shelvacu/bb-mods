@@ -10,7 +10,7 @@ target = "conf.lua"
 pattern = "if project.forceDPIScale then"
 position = "before"
 payload = '''
-if jit.os == "Linux" and ShellyMods.config.linuxDpi then
+if jit.os == "Linux" and ShellyMod.config.linuxDpi then
 	t.window.usedpiscale = false
 end
 '''
@@ -24,7 +24,7 @@ target = "lib/shuv.lua"
 pattern = "if project.forceDPIScale then"
 position = "before"
 payload = '''
-if jit.os == "Linux" and ShellyMods.config.linuxDpi then
+if jit.os == "Linux" and ShellyMod.config.linuxDpi then
 	flags.usedpiscale = false
 end
 '''

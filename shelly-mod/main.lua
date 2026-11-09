@@ -1,4 +1,4 @@
-ShellyMods.config = mod.config
+ShellyMod.config = mod.config
 
 local function loadFile(name)
 	local chunk = assert(love.filesystem.load(mod.path .. "/" .. name))

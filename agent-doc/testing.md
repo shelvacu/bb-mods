@@ -3,7 +3,7 @@
 `test-rig/run.sh <workdir> <mod dirs...>` builds the game and tools from
 `~/dev/beatblock-dissection` (override with `DISS=`), clones BBP, installs the
 given mods plus `test-rig/bot` into a scratch save dir, and runs under Xvfb.
-Pass `.#shelly-mods` rather than the `shelly-mods` dir to get the native
+Pass `.#shelly-mod` rather than the `shelly-mod` dir to get the native
 libraries (`git add` new files first; the flake only sees tracked files).
 `test-rig/kill.sh` stops a stuck run. The bot quits when the game reaches its
 error screen; wrap runs in `timeout` anyway.
@@ -16,7 +16,7 @@ takes a few minutes; Code Remix (`BOT_LEVEL='levels/Finished levels/coderemix/'
 BOT_VARIANT=easy`) takes ~15.
 
 ```sh
-agent-doc/test-rig/run.sh /tmp/.../rig $(nix build --print-out-paths .#shelly-mods) > rig.log 2>&1
+agent-doc/test-rig/run.sh /tmp/.../rig $(nix build --print-out-paths .#shelly-mod) > rig.log 2>&1
 grep -a '\[BOT\]' rig.log
 ```
 

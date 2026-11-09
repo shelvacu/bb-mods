@@ -1,6 +1,6 @@
 {
-	"id": "shelly-mods",
-	"name": "shelly's mods",
+	"id": "shelly-mod",
+	"name": "shelly mod",
 	"author": "shelvacu",
 	"description": "Replays, play history, crank window and a handful of fixes and tweaks, each toggleable in this mod's settings.",
 	"version": "1.0.0",

@@ -14,7 +14,7 @@ end
 '''
 position = "after"
 payload = '''
-if ShellyMods.config.ingameFps then
+if ShellyMod.config.ingameFps then
 	text_print = text_print .. '\n' .. love.timer.getFPS() .. 'fps'
 end
 '''

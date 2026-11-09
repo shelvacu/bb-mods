@@ -1,7 +1,7 @@
 # yyjson for every platform the game ships on, cross-compiled with zig (which
 # needs no Apple SDK for macOS)
 { runCommand, zig, yyjson }:
-runCommand "shelly-mods-native" { nativeBuildInputs = [ zig ]; } ''
+runCommand "shelly-mod-native" { nativeBuildInputs = [ zig ]; } ''
   export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-global ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig-local
   build() {
     mkdir -p $out/$1

@@ -5,7 +5,7 @@ dump_lua = true
 [[patches]]
 [patches.module]
 source = "case-insensitive-paths.lua"
-name = "shelly-mods.case-insensitive-paths"
+name = "shelly-mod.case-insensitive-paths"
 
 [[patches]]
 [patches.pattern]
@@ -13,7 +13,7 @@ target = "main.lua"
 pattern = "function love.load(args)"
 position = "before"
 payload = '''
-if ShellyMods.config.caseInsensitivePaths then require("shelly-mods.case-insensitive-paths")() end
+if ShellyMod.config.caseInsensitivePaths then require("shelly-mod.case-insensitive-paths")() end
 '''
 match_indent = true
 times = 1
@@ -24,7 +24,7 @@ target = "threads/loadLevel.lua"
 pattern = 'love.image = require "love.image"'
 position = "after"
 payload = '''
-if (ShellyMods or require("shelly-mods")).config.caseInsensitivePaths then require("shelly-mods.case-insensitive-paths")() end
+if (ShellyMod or require("shelly-mod")).config.caseInsensitivePaths then require("shelly-mod.case-insensitive-paths")() end
 '''
 match_indent = true
 times = 1
@@ -35,7 +35,7 @@ target = "threads/audioPreload.lua"
 pattern = 'require("love.sound")'
 position = "after"
 payload = '''
-if (ShellyMods or require("shelly-mods")).config.caseInsensitivePaths then require("shelly-mods.case-insensitive-paths")() end
+if (ShellyMod or require("shelly-mod")).config.caseInsensitivePaths then require("shelly-mod.case-insensitive-paths")() end
 '''
 match_indent = true
 times = 1

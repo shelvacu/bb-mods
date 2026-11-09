@@ -11,7 +11,7 @@ target = "states/Editor.lua"
 pattern = "self.variant.difficulty = helpers.InputInt('Variant Difficulty', self.variant.difficulty)"
 position = "at"
 payload = '''
-if ShellyMods.config.editorTextDifficulty then
+if ShellyMod.config.editorTextDifficulty then
 	self.variant.difficulty = helpers.InputTextOrNumber('Variant Difficulty', '' .. self.variant.difficulty)
 else
 	self.variant.difficulty = helpers.InputInt('Variant Difficulty', self.variant.difficulty)

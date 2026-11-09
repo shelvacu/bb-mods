@@ -16,7 +16,7 @@ self.mainMenu:addOption('devLevelSelect',function()
 '''
 position = "at"
 payload = '''
-if not project.release or ShellyMods.config.devLevelSelect then
+if not project.release or ShellyMod.config.devLevelSelect then
 self.mainMenu:addOption('devLevelSelect',function()
 '''
 match_indent = true

@@ -132,7 +132,7 @@ function love.update(d)
 		for _, v in ipairs(dpf.loadJson(LEVEL .. "manifest.json").variants) do
 			if v.name == VARIANT then variant = v end
 		end
-		local fjOk, fj = pcall(require, "shelly-mods.fastjson")
+		local fjOk, fj = pcall(require, "shelly-mod.fastjson")
 		L("fastjson", fjOk and fj.available)
 		cs:init(LEVEL, variant)
 		setPhase("play")

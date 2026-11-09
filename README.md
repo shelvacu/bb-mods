@@ -12,16 +12,16 @@ updates as long as the code they anchor to doesn't move.
 
 Requires lovely-injector and Beatblock Plus to already be working. Build the
 mod with nix, which adds the native JSON library for Linux, Windows and macOS
-(`native/`), then copy it into the Beatblock `Mods` directory as `shelly-mods`
+(`native/`), then copy it into the Beatblock `Mods` directory as `shelly-mod`
 (its early config loading looks for that folder):
 
 ```sh
-nix build git+https://git.uninsane.org/shelvacu/beatblock-mods#shelly-mods
+nix build git+https://git.uninsane.org/shelvacu/beatblock-mods#shelly-mod
 # on Linux native:
-cp -rL --no-preserve=mode result ~/.local/share/beatblock/Mods/shelly-mods
+cp -rL --no-preserve=mode result ~/.local/share/beatblock/Mods/shelly-mod
 ```
 
-The `shelly-mods` folder in this repo also works on its own; without
+The `shelly-mod` folder in this repo also works on its own; without
 `native/` JSON is parsed in Lua as usual.
 
 Each feature is toggled in the mod's settings in the in-game Mods menu.
@@ -157,7 +157,7 @@ somewhere new — shows up as a lovely warning instead of silently doing nothing
 or patching twice.
 
 Lovely applies every patch regardless of the toggles, so each payload checks
-its toggle in `ShellyMods.config` at runtime and otherwise behaves like vanilla.
+its toggle in `ShellyMod.config` at runtime and otherwise behaves like vanilla.
 
 ## Deliberately not migrated
 

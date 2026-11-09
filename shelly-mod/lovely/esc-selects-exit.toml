@@ -12,7 +12,7 @@ target = "obj/RadialList.lua"
 pattern = "local clickedOnItem = false"
 position = "before"
 payload = '''
-if ShellyMods.config.escSelectsExit and maininput:pressed("back") and self.exitIndex ~= nil and self.submenu == "main" then
+if ShellyMod.config.escSelectsExit and maininput:pressed("back") and self.exitIndex ~= nil and self.submenu == "main" then
 	self.selection = self.exitIndex
 
 	moved = true
