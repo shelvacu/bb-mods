@@ -1,0 +1,23 @@
+{
+	"id": "shelly-mods",
+	"name": "shelly's mods",
+	"author": "shelvacu",
+	"description": "Replays, play history, crank window and a handful of fixes and tweaks, each toggleable in this mod's settings.",
+	"version": "1.0.0",
+	"config": {
+		"replay": true,
+		"replayRecord": true,
+		"replaySaveUnfinished": true,
+		"replayShowCursor": true,
+		"playHistory": true,
+		"crankWindow": false,
+		"linuxDpi": true,
+		"ingameFps": true,
+		"escSelectsExit": true,
+		"devLevelSelect": true,
+		"editorTextDifficulty": true,
+		"costumeDrawStick": true,
+		"decoIdMissing": true,
+		"jsonErrorPaths": true
+	}
+}

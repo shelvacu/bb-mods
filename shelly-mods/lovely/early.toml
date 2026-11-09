@@ -1,0 +1,17 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+[[patches]]
+[patches.module]
+source = "early.lua"
+name = "shelly-mods"
+
+[[patches]]
+[patches.pattern]
+target = "conf.lua"
+pattern = "function love.conf(t)"
+position = "after"
+payload = 'require("shelly-mods")'
+match_indent = true
+times = 1

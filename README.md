@@ -5,55 +5,55 @@ mods driven by [lovely-injector](https://github.com/ethangreen-dev/lovely-inject
 
 These started life as direct edits to a decompiled game tree
 (`beatblock-as-src`), which meant rebasing them onto every game update by hand.
-Each one is now a self-contained mod that patches the shipped game at runtime,
-so they survive updates as long as the code they anchor to doesn't move.
+They're now one mod that patches the shipped game at runtime, so they survive
+updates as long as the code they anchor to doesn't move.
 
 ## Install
 
-Requires lovely-injector and Beatblock Plus to already be working. Then drop
-whichever mods you want into the Beatblock `Mods` directory — each mod is its
-own directory, and they're all independent:
+Requires lovely-injector and Beatblock Plus to already be working. Then copy
+`shelly-mods` into the Beatblock `Mods` directory, keeping its name (its
+early config loading looks for that folder):
 
 ```sh
 git clone https://git.uninsane.org/shelvacu/beatblock-mods
 cd beatblock-mods
 # on Linux native:
-cp -r crank-window esc-selects-exit ~/.local/share/beatblock/Mods/
+cp -r shelly-mods ~/.local/share/beatblock/Mods/
 ```
 
-They show up individually in the in-game Mods menu and can be toggled there.
+Each feature is toggled in the mod's settings in the in-game Mods menu.
+Everything is on by default except `crankWindow`. Most toggles take effect
+immediately; `replay` and `linuxDpi` need a restart.
 
 ### With nix
 
 ```sh
-nix run git+https://git.uninsane.org/shelvacu/beatblock-mods            # all mods
-nix run git+https://git.uninsane.org/shelvacu/beatblock-mods -- --mods replay,crank-window
-nix run git+https://git.uninsane.org/shelvacu/beatblock-mods -- --list-mods
+nix run git+https://git.uninsane.org/shelvacu/beatblock-mods
 ```
 
 This runs the game from `beatblock-dissection` with lovely and a patched
 Beatblock Plus, which loads mods from
 `$XDG_STATE_HOME/beatblock-modded/Mods` (or `$BBP_MODS_DIR`) instead of the
-save dir's `Mods`. Mods are re-copied on every launch; their `config.json` and
+save dir's `Mods`. The mod is re-copied on every launch; its `config.json` and
 enabled state are kept. Other arguments go to the dissection's runner.
 
-## The mods
+## Features
 
-| Mod | What it does |
+| Toggle | What it does |
 | --- | --- |
-| `crank-window` | Moves the OS window every frame so Cranky stays put on your desktop and the world slides around them. Includes the matching mouse-coordinate correction, so aiming still works while the window is moving. |
-| `esc-selects-exit` | On the main menu, the back/escape key jumps the selection to "exit game" instead of doing nothing. |
-| `dev-level-select` | Always offers the developer level select, not just on non-release builds. |
-| `editor-text-difficulty` | A chart variant's difficulty can be free text (`??`, `EX`) instead of being forced to an integer. |
-| `costume-draw-stick` | Adds `vacuDrawStick` to `costume.json`; set it `false` to hide that costume's paddle handle. Defaults to vanilla behaviour. |
-| `deco-id-missing` | Decos and textdecos saved with a blank `id` never render. Gives them the id `ID_MISSING` once, as part of the level-format upgrade chain. |
-| `play-history` | Writes one JSON file per finished play into `savedata/vacu-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
-| `linux-dpi` | On Linux, ignores the display scale factor (e.g. 150% under XWayland), which otherwise renders the game bigger than its window so only the top-left shows. Same as `project.forceDPIScale = true` / `useDPIScale = false`, without editing `project.lua`. |
-| `ingame-fps` | Appends an FPS readout to the in-game accuracy/miss counter. |
-| `json-error-paths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
-| `replay` | Records the input of every play into `savedata/vacu-replays/` (quit and restarted ones get `-quit`/`-restart` in the name, and can be turned off), then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
+| `crankWindow` | Moves the OS window every frame so Cranky stays put on your desktop and the world slides around them. Includes the matching mouse-coordinate correction, so aiming still works while the window is moving. |
+| `escSelectsExit` | On the main menu, the back/escape key jumps the selection to "exit game" instead of doing nothing. |
+| `devLevelSelect` | Always offers the developer level select, not just on non-release builds. |
+| `editorTextDifficulty` | A chart variant's difficulty can be free text (`??`, `EX`) instead of being forced to an integer. |
+| `costumeDrawStick` | Adds `shellyDrawStick` to `costume.json`; set it `false` to hide that costume's paddle handle. Defaults to vanilla behaviour. |
+| `decoIdMissing` | Decos and textdecos saved with a blank `id` never render. Gives them the id `ID_MISSING` once, as part of the level-format upgrade chain. |
+| `playHistory` | Writes one JSON file per finished play into `savedata/shelly-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
+| `linuxDpi` | On Linux, ignores the display scale factor (e.g. 150% under XWayland), which otherwise renders the game bigger than its window so only the top-left shows. Same as `project.forceDPIScale = true` / `useDPIScale = false`, without editing `project.lua`. |
+| `ingameFps` | Appends an FPS readout to the in-game accuracy/miss counter. |
+| `jsonErrorPaths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
+| `replay` | Records the input of every play (`replayRecord`) into `savedata/shelly-replays/` (quit and restarted ones get `-quit`/`-restart` in the name, and can be turned off with `replaySaveUnfinished`), then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
 
-`crank-window` is the only one that's more than a nudge — it needs SDL FFI to
+`crankWindow` is the only one that's more than a nudge — it needs SDL FFI to
 move the window, and it rewrites how `lib/mouse.lua` turns a pointer position
 into game coordinates. The rest are a handful of lines each.
 
@@ -82,7 +82,7 @@ Seeking backwards restarts the level and fast-forwards silently, so it takes a
 moment on long charts.
 
 F7 opens a dialog with the export options; they're remembered until the game
-closes. Export writes `NNNNNN.png` into `savedata/vacu-replays/<replay>-<fps>fps/`,
+closes. Export writes `NNNNNN.png` into `savedata/shelly-replays/<replay>-<fps>fps/`,
 captured from the game's own 600x360 canvas (before it is scaled to the
 window), without the overlay. After the level, it keeps exporting the score
 screen for the chosen number of seconds (default 10; 0 to skip). Saving the
@@ -102,22 +102,25 @@ unpausing rewinds the song.
 
 Two mechanisms, picked per change:
 
-- **`main.lua`** — for anything that can be done by adding to or wrapping a
+- **`features/*.lua`** (loaded by `main.lua`) — for anything that can be done by adding to or wrapping a
   global after the game has loaded. BBP loads mods late in `love.load`, by
   which point `helpers`, `mouse` and the entity classes all exist, so e.g.
-  `crank-window` wraps `GameManager.initialize` and `GameManager.draw` rather
+  `crankWindow` wraps `GameManager.initialize` and `GameManager.draw` rather
   than patching their call sites. This is much more robust than patching
   source, so it's preferred where it works.
 - **`lovely/*.toml`** — for code that has to change *inside* a function body,
   or that has to be in place before mods are loaded at all. `lib/mouse.lua` is
   required and `mouse:update()` is called hundreds of lines before BBP gets
-  control, which is why `crank-window` injects `helpers.windowSizes` and the
-  mouse methods rather than defining them in its `main.lua`.
+  control, which is why `crankWindow` injects `helpers.windowSizes` and the
+  mouse methods rather than defining them in `features/crank-window.lua`.
 
 Every pattern patch is anchored on the shipped (non-reformatted) source and
 pinned with `times = 1`, so a pattern that stops matching — or starts matching
 somewhere new — shows up as a lovely warning instead of silently doing nothing
 or patching twice.
+
+Lovely applies every patch regardless of the toggles, so each payload checks
+its toggle in `ShellyMods.config` at runtime and otherwise behaves like vanilla.
 
 ## Deliberately not migrated
 

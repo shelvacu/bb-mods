@@ -1,0 +1,222 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+# Every error raised out of json.encode gets " at some.path[3].here" appended,
+# so a level or savedata file that can't be serialised tells you which key is
+# at fault.
+#
+# The path is kept in a file-local stack rather than threaded through
+# encode()'s parameters, so that encode/encode_table/encode_number keep their
+# vanilla signatures and nothing else in the game needs patching.
+
+# --- the path stack ---------------------------------------------------------
+
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = "local function encode_nil(val)"
+position = "before"
+payload = '''
+local encodePath = {}
+
+local function strpath()
+	if not (ShellyMods or require("shelly-mods")).config.jsonErrorPaths then
+		return ""
+	elseif #encodePath == 0 then
+		return " at root"
+	else
+		return " at " .. table.concat(encodePath, ".")
+	end
+end
+
+'''
+match_indent = true
+times = 1
+
+# Reset the stack at the top of every encode, since an error unwinds without
+# popping.
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = '''
+function json.encode(val, sortingfunc)
+return (encode(val, nil, sortingfunc))
+'''
+position = "at"
+payload = '''
+function json.encode(val, sortingfunc)
+	encodePath = {}
+	return (encode(val, nil, sortingfunc))
+'''
+match_indent = true
+times = 1
+
+# --- let the iterators stand in for pairs/ipairs ----------------------------
+
+# With these, encode_table can call pairsByKeys/pairsByVal unconditionally,
+# which removes the need for the branching that made the paths hard to track.
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = "local function pairsByKeys(t, f)"
+position = "after"
+payload = '''
+if not f then
+	return pairs(t)
+end
+
+'''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = "local function pairsByVal(t, f)"
+position = "after"
+payload = '''
+if not f then
+	return ipairs(t)
+end
+
+'''
+match_indent = true
+times = 1
+
+# --- error sites ------------------------------------------------------------
+
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = 'error("circular reference")'
+position = "at"
+payload = 'error("circular reference" .. strpath())'
+match_indent = true
+times = 1
+
+# The array branch's key checks. Replaced as a block because the "mixed or
+# invalid key types" line on its own appears three times in this file.
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = '''
+local n = 0
+for k in pairs(val) do
+if type(k) ~= "number" then
+error("invalid table: mixed or invalid key types")
+end
+n = n + 1
+end
+if n ~= #val then
+error("invalid table: sparse array")
+end
+'''
+position = "at"
+payload = '''
+local n = 0
+for k in pairs(val) do
+	if type(k) ~= "number" then
+		error("invalid table: mixed or invalid key types" .. strpath())
+	end
+	n = n + 1
+end
+if n ~= #val then
+	error("invalid table: sparse array" .. strpath())
+end
+'''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = '''error("unexpected number value '" .. tostring(val) .. "'")'''
+position = "at"
+payload = '''error("unexpected number value '" .. tostring(val) .. "'" .. strpath())'''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = '''error("unexpected type '" .. t .. "'")'''
+position = "at"
+payload = '''error("unexpected type '" .. t .. "'" .. strpath())'''
+match_indent = true
+times = 1
+
+# --- the two encode loops ---------------------------------------------------
+
+# Array branch. When on, this also drops the "hacky workaround" that skipped the
+# sorting function for arrays whose first element isn't a table, so a
+# sortingfunc applies to every array uniformly.
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = '''
+-- hacky workaround
+local notevents = false
+if type(val[1]) ~= "table" then notevents = true end
+-- Encode
+if sortingfunc and not notevents then
+for i, v in pairsByVal(val, sortingfunc) do
+table.insert(res, encode(v, stack, sortingfunc))
+end
+else
+for i, v in ipairs(val) do
+table.insert(res, encode(v, stack))
+end
+end
+'''
+position = "at"
+payload = '''
+-- Encode
+local arraySortingfunc = sortingfunc
+if type(val[1]) ~= "table" and not (ShellyMods or require("shelly-mods")).config.jsonErrorPaths then
+	arraySortingfunc = nil
+end
+for i, v in pairsByVal(val, arraySortingfunc) do
+	table.insert(encodePath, "[" .. i .. "]")
+	table.insert(res, encode(v, stack, arraySortingfunc))
+	table.remove(encodePath)
+end
+'''
+match_indent = true
+times = 1
+
+# Object branch.
+[[patches]]
+[patches.pattern]
+target = "lib/json.lua"
+pattern = '''
+if sortingfunc then
+for k, v in pairsByKeys(val, sortingfunc) do
+if type(k) ~= "string" then
+error("invalid table: mixed or invalid key types")
+end
+table.insert(res, encode(k, stack,sortingfunc) .. ":" .. encode(v, stack,sortingfunc))
+end
+else
+for k, v in pairs(val) do
+if type(k) ~= "string" then
+error("invalid table: mixed or invalid key types")
+end
+table.insert(res, encode(k, stack) .. ":" .. encode(v, stack))
+end
+end
+'''
+position = "at"
+payload = '''
+for k, v in pairsByKeys(val, sortingfunc) do
+	if type(k) ~= "string" then
+		error("invalid table: mixed or invalid key types" .. strpath())
+	end
+	local encodedKey = encode(k, stack, sortingfunc)
+	table.insert(encodePath, k)
+	table.insert(res, encodedKey .. ":" .. encode(v, stack, sortingfunc))
+	table.remove(encodePath)
+end
+'''
+match_indent = true
+times = 1

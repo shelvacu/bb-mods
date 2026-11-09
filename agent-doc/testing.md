@@ -14,7 +14,7 @@ takes a few minutes; Code Remix (`BOT_LEVEL='levels/Finished levels/coderemix/'
 BOT_VARIANT=easy`) takes ~15.
 
 ```sh
-agent-doc/test-rig/run.sh /tmp/.../rig replay > rig.log 2>&1
+agent-doc/test-rig/run.sh /tmp/.../rig shelly-mods > rig.log 2>&1
 grep -a '\[BOT\]' rig.log
 ```
 

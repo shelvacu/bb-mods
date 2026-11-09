@@ -1,7 +1,0 @@
-{
-	"id": "ingame-fps",
-	"name": "In-game FPS",
-	"author": "shelvacu",
-	"description": "Append an FPS readout to the in-game accuracy/miss counter HUD.",
-	"version": "1.0.0"
-}

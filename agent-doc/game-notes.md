@@ -10,6 +10,13 @@ Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissecti
   `times = 1` so a moved anchor fails loudly instead of silently.
 - `mod.json` `config` holds settings; `config.lua` edits them with BBP's imgui
   helpers. Read them at runtime via `bbp.loader.mods[id].config`.
+- Lovely only loads patches of enabled mods, and BBP reads config after most
+  of `love.load`. `shelly-mods`' toggles are `ShellyMods.config`, loaded from
+  `conf.lua` by the lovely module `shelly-mods` (`early.lua`), which reads
+  `<lovely.mod_dir>/shelly-mods/{mod,config}.json` itself; `main.lua` swaps in
+  BBP's live table. Files loaded in threads (`threads/loadLevel.lua` loads
+  `lib/json.lua` and `obj/LevelManager.lua`) have no `ShellyMods` global, so
+  their patches use `(ShellyMods or require("shelly-mods"))`.
 
 ## Main loop
 
@@ -48,4 +55,4 @@ Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissecti
   `maininput:pressed` fires, not from the real input timestamp.
 
 So any change to the update step sizes changes the judgements. This is why
-`replay` replays the recorded steps exactly.
+replay replays the recorded steps exactly.

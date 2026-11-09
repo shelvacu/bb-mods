@@ -1,7 +1,0 @@
-{
-	"id": "linux-dpi",
-	"name": "Linux DPI fix",
-	"author": "shelvacu",
-	"description": "On Linux, ignores the display's scale factor (e.g. 150% under XWayland), which otherwise makes the game render bigger than its window.",
-	"version": "1.0.0"
-}

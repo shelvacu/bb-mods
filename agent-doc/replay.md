@@ -2,7 +2,7 @@
 
 ## Format
 
-`"VACUREPLAY3\n"` (v2 and v1 still load; v2 lacks maininput queries and mouse
+`"SHELLYREPLAY3\n"` (`VACUREPLAY3`, v2 and v1, from before the rename, still load; v2 lacks maininput queries and mouse
 buttons/wheel, v1 also cursor positions), then the header length as decimal, `"\n"`, the header
 JSON (song, variant, rate, seed, settings, result, `inputNames`, ...), then a zlib blob of
 frames.

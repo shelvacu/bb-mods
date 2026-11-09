@@ -1,0 +1,23 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+# The main menu only offers `devLevelSelect` on non-release builds, and shows a
+# Discord link instead otherwise. Force the dev branch when toggled on.
+#
+# The `if not project.release then` line is not unique in Menu.lua, so the
+# `addOption` call on the following line is matched too in order to anchor it.
+[[patches]]
+[patches.pattern]
+target = "states/Menu.lua"
+pattern = '''
+if not project.release then
+self.mainMenu:addOption('devLevelSelect',function()
+'''
+position = "at"
+payload = '''
+if not project.release or ShellyMods.config.devLevelSelect then
+self.mainMenu:addOption('devLevelSelect',function()
+'''
+match_indent = true
+times = 1

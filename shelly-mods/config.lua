@@ -1,0 +1,39 @@
+local cfg = mod.config
+
+local function toggle(key, label, tooltip, restart)
+	local old = cfg[key]
+	cfg[key] = helpers.InputBool(label .. (restart and " (requires restart)" or ""), old)
+	if tooltip then
+		imgui.SetItemTooltip(tooltip)
+	end
+	if restart and cfg[key] ~= old then
+		bbp.utils.setRestartRequired()
+	end
+end
+
+imgui.SeparatorText("Replay")
+toggle("replay", "Replays", "Record plays, watch them (F6 on the results screen) and export them (F7 while watching).", true)
+imgui.BeginDisabled(not cfg.replay)
+toggle("replayRecord", "Record plays")
+imgui.BeginDisabled(not cfg.replayRecord)
+toggle("replaySaveUnfinished", "Also save quit and restarted plays", "Saved with -quit or -restart at the end of the file name.")
+imgui.EndDisabled()
+toggle("replayShowCursor", "Show cursor in replays and exports")
+imgui.TextWrapped("Export options are chosen when exporting (F7 while watching).")
+imgui.EndDisabled()
+
+imgui.SeparatorText("Gameplay")
+toggle("playHistory", "Play history", "Write a JSON file per finished play into savedata/shelly-play-history/.")
+toggle("crankWindow", "Crank window", "Move the window every frame so Cranky stays put on the desktop. Windowed mode only.")
+toggle("ingameFps", "In-game FPS", "Show the framerate under the accuracy/miss counter.")
+toggle("escSelectsExit", "Esc selects exit", "On the main menu, back/escape moves the selection to \"exit game\".")
+toggle("devLevelSelect", "Dev level select", "Always show the developer level select on the main menu.")
+
+imgui.SeparatorText("Fixes")
+toggle("linuxDpi", "Ignore display scaling on Linux", "Otherwise e.g. 150% scaling under XWayland renders the game bigger than its window.", true)
+toggle("costumeDrawStick", "Per-costume paddle handle", "costume.json can set shellyDrawStick to false to hide the paddle handle.")
+toggle("decoIdMissing", "Fix decos without ids", "Give decos/textdecos saved with a blank id the id ID_MISSING (once per level), so they render.")
+toggle("jsonErrorPaths", "JSON error paths", "json.encode errors say where in the structure the bad value was.")
+
+imgui.SeparatorText("Editor")
+toggle("editorTextDifficulty", "Text variant difficulty", "A chart variant's difficulty can be free text (\"??\", \"EX\").")

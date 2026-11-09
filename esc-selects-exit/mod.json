@@ -1,7 +1,0 @@
-{
-	"id": "esc-selects-exit",
-	"name": "Esc Selects Exit",
-	"author": "shelvacu",
-	"description": "Pressing the back/escape key on the main menu moves the selection to \"exit game\" instead of doing nothing.",
-	"version": "1.0.0"
-}

@@ -1,7 +1,0 @@
-{
-	"id": "play-history",
-	"name": "Play History",
-	"author": "shelvacu",
-	"description": "Write one JSON file per completed play into savedata/vacu-play-history/, recording the chart, score, rate mod and accessibility settings in use.",
-	"version": "1.0.0"
-}

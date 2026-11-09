@@ -87,7 +87,7 @@ local function aim()
 end
 
 local function result(tag)
-	local p = VacuReplay.player
+	local p = ShellyReplay.player
 	local g = p.state
 	local r = p.header.result
 	L(tag, "replay misses", g.misses, "barelies", g.barelies, "hits", g.hits, "maxCombo", g.maxCombo,
@@ -107,7 +107,7 @@ function love.update(d)
 	end
 	base(d)
 	if press then maininput.pressed = nil end
-	local R = VacuReplay
+	local R = ShellyReplay
 	local p = R.player
 	if cs.name == "Error" then
 		L("game hit an error, quitting")
