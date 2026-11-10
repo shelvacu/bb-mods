@@ -75,3 +75,9 @@ replay replays the recorded steps exactly.
   creating Lua strings and tables (parsing is ~20% of it).
 - Checked by decoding all 706 JSON files in the game with both decoders and
   deep-comparing (signed zero included).
+
+## Wayland
+
+- Drag and drop needs beatblock-dissection's SDL patch
+  (`pkgs/love_12/sdl3-wayland-drop.patch`): stock 3.4.x reads `text/plain`
+  instead of `text/uri-list` when both are offered, and gives the source 14 ms.

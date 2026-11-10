@@ -161,6 +161,8 @@ A replay without it uses `sprites.mouse`.
 - `SETTINGS` paths are swapped into savedata for the replay. `sdfunc.save`
   is wrapped so the real values are what gets written.
 - Seeking backwards restarts the level and fast-forwards.
+- `restartLevel` and `quitLevel` are no-ops on the instance, so a cut-short
+  play's recorded menu choice doesn't leave the viewer; it stays on the last frame.
 - `goToResults` is overridden on the instance, setting `reachedResults`. The
   desync check is skipped after that, because the original clears entities
   and the last frame would always report a false desync.

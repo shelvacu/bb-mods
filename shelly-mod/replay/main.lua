@@ -926,9 +926,7 @@ function Player:spawn()
 		p.reachedResults = true
 	end
 	g.restartLevel = function() end
-	g.quitLevel = function()
-		p:requestExit()
-	end
+	g.quitLevel = function() end
 	local basePause = g.pauseGame
 	g.pauseGame = function(st)
 		if p.allowPause then

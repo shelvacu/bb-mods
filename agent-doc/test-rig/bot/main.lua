@@ -17,7 +17,7 @@ local lastClick = 0
 -- pause at this beat, resume 150 frames later
 local PAUSE = tonumber(os.getenv("BOT_PAUSE") or "")
 local paused, pressNext
--- "quit" (pause, then quit) or "restart" (restart key, then quit the new play) at this beat
+-- "quit" (pause, then Quit in the menu) or "restart" (restart key, then quit the new play) at this beat
 local END, END_BEAT = os.getenv("BOT_END"), tonumber(os.getenv("BOT_END_BEAT") or "20")
 local ended, watchPath
 
@@ -156,7 +156,10 @@ function love.update(d)
 			L(END, "at beat", cs.cBeat)
 			pressNext = END == "quit" and "pause" or "restart"
 		elseif END == "quit" and ended and frame == ended + 60 then
-			cs:quitLevel()
+			-- up from Resume wraps to Quit
+			pressNext = "menu_up"
+		elseif END == "quit" and ended and frame == ended + 90 then
+			pressNext = "accept"
 		elseif END == "restart" and ended and not watchPath and R.lastSaved then
 			watchPath = R.lastSaved
 		elseif END == "restart" and watchPath and cs.name == "Game" and not cs.startPending then
