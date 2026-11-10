@@ -10,6 +10,7 @@
 		"replaySaveUnfinished": true,
 		"replayShowCursor": true,
 		"playHistory": true,
+		"mapNotes": true,
 		"crankWindow": false,
 		"linuxDpi": true,
 		"ingameFps": true,

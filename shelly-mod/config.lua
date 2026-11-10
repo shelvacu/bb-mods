@@ -24,6 +24,7 @@ imgui.EndDisabled()
 
 imgui.SeparatorText("Gameplay")
 toggle("playHistory", "Play history", "Write a JSON file per finished play into savedata/shelly-play-history/.")
+toggle("mapNotes", "Map notes", "Press N in the song select to write a note on the selected level, shown in the list and the song info.")
 toggle("crankWindow", "Crank window", "Move the window every frame so Cranky stays put on the desktop. Windowed mode only.")
 toggle("ingameFps", "In-game FPS", "Show the framerate under the accuracy/miss counter.")
 toggle("escSelectsExit", "Esc selects exit", "On the main menu, back/escape moves the selection to \"exit game\".")

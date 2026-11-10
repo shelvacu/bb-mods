@@ -1,0 +1,27 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+[[patches]]
+[patches.pattern]
+target = "states/SongSelect.lua"
+pattern = '''
+rtf:drawRich({
+text = v.artist,
+x = (x+10 + artistXOffset),
+y = y+5
+})
+'''
+position = "after"
+payload = "ShellyMod.mapNotes.drawRow(v, x, y, xOffset, artistXOffset, selectProgress)"
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "states/SongSelect.lua"
+pattern = "--charter name"
+position = "before"
+payload = "charterY = ShellyMod.mapNotes.drawInfo(currentLevel, xBorder, charterY)"
+match_indent = true
+times = 1

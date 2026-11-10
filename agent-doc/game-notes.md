@@ -1,6 +1,9 @@
 # Game internals
 
-Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissection`.
+Beatblock runs on LÖVE 12. The dissected source is in `~/dev/beatblock-dissection`. Patch against the
+game the rig runs (`<workdir>/game`, from `beatblock-modded`), not
+`.#beatblock-unpacked`, which was an older version on 2026-11-10 (its
+SongSelect still printed the artist with `love.graphics.print`).
 
 ## BBP / lovely
 

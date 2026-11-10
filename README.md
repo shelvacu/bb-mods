@@ -51,6 +51,7 @@ enabled state are kept. Other arguments go to the dissection's runner.
 | `costumeDrawStick` | Adds `shellyDrawStick` to `costume.json`; set it `false` to hide that costume's paddle handle. Defaults to vanilla behaviour. |
 | `decoIdMissing` | Decos and textdecos saved with a blank `id` never render. Gives them the id `ID_MISSING` once, as part of the level-format upgrade chain. |
 | `playHistory` | Writes one JSON file per finished play into `savedata/shelly-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
+| `mapNotes` | Press N in the song select to write a note on the selected level ("too hard", "meme map", ...). It shows on the level's row and in its song info. The editor offers the notes you use most as one-click picks. Stored in `savedata/shelly-map-notes.json`, keyed by level folder. Needs imgui. |
 | `linuxDpi` | On Linux, ignores the display scale factor (e.g. 150% under XWayland), which otherwise renders the game bigger than its window so only the top-left shows. Same as `project.forceDPIScale = true` / `useDPIScale = false`, without editing `project.lua`. |
 | `ingameFps` | Appends an FPS readout to the in-game accuracy/miss counter. |
 | `fastJson` | Parses JSON (levels, charts, save data) with [yyjson](https://github.com/ibireme/yyjson) through LuaJIT's FFI, about 5x faster than the game's Lua parser. Anything yyjson rejects goes to the Lua parser, so its errors and what it accepts are unchanged. |
