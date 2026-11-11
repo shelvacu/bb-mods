@@ -24,6 +24,12 @@ SongSelect still printed the artist with `love.graphics.print`).
   the threads install it too. Fallback lookups only happen on misses (a few
   dozen per session, e.g. the built-in levels' missing `level.json`).
 
+- LÖVE 12 sends no `love.textinput` until `love.keyboard.setTextInput(true)`;
+  the game only turns it on in its editors (and BBP in its Mods menu), so an
+  imgui text box elsewhere has to. Test typing with `xdotool type` (keys reach
+  the window when the pointer is over it), not `imgui.love.TextInput`, which
+  skips this.
+
 ## Main loop
 
 - `love.update` calls `cs:update(dt)` with `dt = min(d*60, 6)`, so `dt` is

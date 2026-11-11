@@ -143,7 +143,13 @@ local function openEditor(item)
 	local buf = ffi.new("char[?]", BUFSIZE)
 	local cur = load()[item.filename] or ""
 	ffi.copy(buf, cur, math.min(#cur, BUFSIZE - 1))
-	editing = { item = item, buf = buf, focus = true }
+	editing = { item = item, buf = buf, focus = true, textInput = love.keyboard.hasTextInput() }
+	love.keyboard.setTextInput(true)
+end
+
+local function closeEditor()
+	love.keyboard.setTextInput(editing.textInput)
+	editing = nil
 end
 
 local function drawEditor()
@@ -191,7 +197,7 @@ local function drawEditor()
 		M.set(e.item, ffi.string(e.buf))
 	end
 	if save or close then
-		editing = nil
+		closeEditor()
 	end
 end
 
@@ -203,7 +209,7 @@ function love.update(d)
 	baseUpdate(d)
 	if editing then
 		if cs.name ~= "SongSelect" or not ShellyMod.config.mapNotes then
-			editing = nil
+			closeEditor()
 		else
 			drawEditor()
 		end
@@ -216,8 +222,9 @@ function love.keypressed(key, ...)
 		and not imgui.love.GetWantCaptureKeyboard() then
 		local item = selectedLevel()
 		if item then
+			-- without text input on, the "n" isn't sent as text at all
+			swallowText = love.keyboard.hasTextInput()
 			openEditor(item)
-			swallowText = true
 			return
 		end
 	end
