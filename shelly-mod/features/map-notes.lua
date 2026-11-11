@@ -150,6 +150,10 @@ end
 local function closeEditor()
 	love.keyboard.setTextInput(editing.textInput)
 	editing = nil
+	-- maininput isn't updated while imgui has the keyboard, so the Enter or
+	-- Esc that closed the editor would read as a new press next frame
+	maininput:update()
+	maininput:update()
 end
 
 local function drawEditor()
