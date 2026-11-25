@@ -83,7 +83,7 @@ when it was recorded.
 ### Replay files
 
 A `.bbreplay` is gzipped text (`zcat x.bbreplay | less`; edit, then `gzip -c >`
-it back), written as the play goes. Line 1 is `SHELLYREPLAY5`, line 2 the
+it back), written as the play goes. Line 1 is `SHELLYREPLAY6`, line 2 the
 header as one line of JSON (level, variant, rate mod, RNG seed, settings, the
 OS cursor image, ...). Lines starting with `#` are comments. Then:
 
@@ -103,7 +103,7 @@ it started. Each `f` line is one Game update, tab-separated:
 | Column | |
 | --- | --- |
 | `dt` | the update's dt, in 60ths of a second |
-| `t` | real seconds since the level started (only used for the timeline) |
+| `t` | real seconds since the level started (only used for the timeline); `-` when it's the sum of `dt`/60 since the last written `t`, rounded to the µs |
 | `beats` | the beat read off the song, each time it was read |
 | `taps` | each tap-input check: 0 nothing, 1 pressed, 2 released, 3 both |
 | `angles` | Cranky's angle in degrees, each time the player updated |
@@ -116,7 +116,7 @@ Lists are comma-separated, `-` when empty. Numbers are written exactly (the
 shortest decimal that reads back as the same double), since judgements depend
 on the exact values. An edited replay plays back as edited; expect `DESYNC`
 when the outcome no longer matches the header's `result`.
-Older replays (`SHELLYREPLAY4`, with everything in the header, and the binary
+Older replays (`SHELLYREPLAY5`, with `t` on every line, `SHELLYREPLAY4`, also with everything in the header, and the binary
 `VACUREPLAY`, `SHELLYREPLAY3`) still load.
 
 Controls while watching: space pause, left/right seek 5s (shift: 1s), `,`/`.`

@@ -2,7 +2,7 @@
 
 ## Format
 
-v5 (`SHELLYREPLAY5`) is gzipped text; the layout is in `../README.md`. It's
+v6 (`SHELLYREPLAY6`) is gzipped text; the layout is in `../README.md`. It's
 written while recording, so the end of a play doesn't pause to encode it: the
 header, magic and `pre` lines when the level starts, then the pending `f` lines
 every second of real time, then the `end` line, each as its own gzip member.
@@ -11,6 +11,13 @@ an FEXTRA subfield `SR` holding the member's length (u32 LE); `gunzipMembers`
 walks them, dropping a truncated last one. A single plain member (an edited
 file, v4) is read whole. The `end` line's keys are merged into the header; a
 v5 file without one gets `ending = "incomplete"` and no `result`.
+v5 writes `t` on every line. In v6 the
+recorder keeps the decoder's prediction (the last written `t`, exact and
+unrounded, plus each `dt`/60) and writes `t` only when that, rounded to the
+µs, differs; then it writes the exact real time and the prediction restarts
+from it. They nearly always agree: `dt` is `love.update`'s dt times 60, and
+`t` the sum of those dts.
+They differ when the game clamps dt (at 6, a 100 ms hitch) or on a rounding tie.
 v4 is the same text with `ending`, `duration`, `result` and `env` in the header
 and no `end` line.
 

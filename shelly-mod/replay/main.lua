@@ -14,9 +14,9 @@ local cfg = mod.config
 local osCursor = love.filesystem.load(mod.path .. "/replay/oscursor.lua")()
 
 local DIR = "savedata/shelly-replays"
-local MAGIC = "SHELLYREPLAY5\n"
--- v4 has the whole header on line 2 and no end line
-local TEXT_MAGICS = { [MAGIC] = true, ["SHELLYREPLAY4\n"] = true }
+local MAGIC = "SHELLYREPLAY6\n"
+-- v5 always writes t, v4 also has the whole header on line 2 and no end line
+local TEXT_MAGICS = { [MAGIC] = true, ["SHELLYREPLAY5\n"] = true, ["SHELLYREPLAY4\n"] = true }
 -- The old binary format. v2 has no maininput queries or mouse buttons/wheel,
 -- v1 no cursor positions.
 local BINARY_VERSIONS = {
@@ -71,7 +71,7 @@ local function list(t)
 	return table.concat(out, ",")
 end
 
-local function encodeFrame(f)
+local function encodeFrame(f, tCol)
 	local events = {}
 	if f.pause then
 		events[#events + 1] = "pause"
@@ -85,7 +85,7 @@ local function encodeFrame(f)
 	local mb = f.mb
 	local hasMb = mb[1] ~= 0 or mb[2] ~= 0 or mb[3] ~= 0 or mb[4] ~= 0
 	return table.concat({
-		"f", num(f.dt), num(f.t), list(f.beats), list(f.taps), list(f.angles), num(f.mx), num(f.my),
+		"f", num(f.dt), tCol, list(f.beats), list(f.taps), list(f.angles), num(f.mx), num(f.my),
 		list(events), list(f.inputs), hasMb and list(mb) or "-",
 	}, "\t")
 end
@@ -142,6 +142,7 @@ local function decodeText(text)
 	local header
 	local preDts, frames = {}, {}
 	local n = 0
+	local realT = 0
 	for line in text:gmatch("([^\n]*)\n?") do
 		n = n + 1
 		if n == 2 then
@@ -165,9 +166,15 @@ local function decodeText(text)
 					for _, e in ipairs(splitList(c[9])) do
 						events[e] = true
 					end
+					local dt = assert(tonumber(c[2]))
+					if c[3] == "-" then
+						realT = realT + dt / 60
+					else
+						realT = assert(tonumber(c[3]))
+					end
 					local f = {
-						dt = assert(tonumber(c[2])),
-						t = assert(tonumber(c[3])),
+						dt = dt,
+						t = round(realT * US) / US,
 						beats = splitList(c[4], tonumber),
 						taps = splitList(c[5], tonumber),
 						angles = splitList(c[6], tonumber),
@@ -704,7 +711,7 @@ local function startFile(r)
 	local g = r.state
 	local metadata = g.level and g.level.metadata or {}
 	local header = {
-		version = 5,
+		version = 6,
 		level = r.level,
 		cLevel = r.cLevel,
 		variant = plain(r.variant, 0),
@@ -865,12 +872,19 @@ local function recordUpdate(self, dt)
 	f.dt = dt
 	r.realT = r.realT + r.pendingReal
 	f.t = round(r.realT * US) / US
+	-- t is left out when the decoder's sum of dts rounds to it
+	local tCol = "-"
+	r.predT = r.predT + dt / 60
+	if round(r.predT * US) / US ~= f.t then
+		tCol = num(r.realT)
+		r.predT = r.realT
+	end
 	f.mx = mouse.rx or 0
 	f.my = mouse.ry or 0
 	r.pendingReal = 0
 	r.count = r.count + 1
 	r.lastT = f.t
-	r.pending[#r.pending + 1] = encodeFrame(f)
+	r.pending[#r.pending + 1] = encodeFrame(f, tCol)
 	if r.realT - r.flushedAt >= FLUSH_SECONDS then
 		flushFrames(r)
 	end
@@ -1531,6 +1545,7 @@ function Gamestate:init(...)
 					lastT = 0,
 					pendingReal = 0,
 					realT = 0,
+					predT = 0,
 					preDts = {},
 				}
 				startTreeHashes(rec)
