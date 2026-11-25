@@ -12,11 +12,14 @@ ShellyReplay = ShellyReplay or {}
 local R = ShellyReplay
 local cfg = mod.config
 local osCursor = love.filesystem.load(mod.path .. "/replay/oscursor.lua")()
+local Zip = love.filesystem.load(mod.path .. "/replay/zip.lua")()
 
 local DIR = "savedata/shelly-replays"
-local MAGIC = "SHELLYREPLAY6\n"
--- v5 always writes t, v4 also has the whole header on line 2 and no end line
-local TEXT_MAGICS = { [MAGIC] = true, ["SHELLYREPLAY5\n"] = true, ["SHELLYREPLAY4\n"] = true }
+local EXT = ".sbbr.zip"
+local MIMETYPE = "application/vnd.shelly-bb-replay+zip"
+-- The gzipped text format: v5 always writes t, v4 also has the whole header
+-- on line 2 and no end line
+local TEXT_MAGICS = { ["SHELLYREPLAY6\n"] = true, ["SHELLYREPLAY5\n"] = true, ["SHELLYREPLAY4\n"] = true }
 -- The old binary format. v2 has no maininput queries or mouse buttons/wheel,
 -- v1 no cursor positions.
 local BINARY_VERSIONS = {
@@ -26,7 +29,7 @@ local BINARY_VERSIONS = {
 	["VACUREPLAY1\n"] = 1,
 }
 local INPUT_KINDS = { "pressed", "released", "down" }
-local FRAME_COLUMNS = "# f\tdt\tt\tbeats\ttaps\tangles\tmx\tmy\tevents\tinputs\tmouse"
+local FRAME_COLUMNS = "dt\tt\tbeats\ttaps\tangles\tmx\tmy\tevents\tinputs\tmouse"
 local BEAT_Q = 1e6
 local ANGLE_Q = 1024
 local MOUSE_Q = 16
@@ -85,23 +88,14 @@ local function encodeFrame(f, tCol)
 	local mb = f.mb
 	local hasMb = mb[1] ~= 0 or mb[2] ~= 0 or mb[3] ~= 0 or mb[4] ~= 0
 	return table.concat({
-		"f", num(f.dt), tCol, list(f.beats), list(f.taps), list(f.angles), num(f.mx), num(f.my),
+		num(f.dt), tCol, list(f.beats), list(f.taps), list(f.angles), num(f.mx), num(f.my),
 		list(events), list(f.inputs), hasMb and list(mb) or "-",
 	}, "\t")
 end
 
--- A replay is written as it's recorded, one gzip member at a time. love's
+-- The gzipped text format was written one gzip member at a time. love's
 -- decompress stops after the first member, so each one's length is stored in
 -- an extra field ("SR", 4 bytes little-endian) of its gzip header.
-local function gzipMember(text)
-	local z = love.data.compress("string", "gzip", text, 9)
-	assert(z:byte(4) == 0, "unexpected gzip flags")
-	local len = #z + 10
-	local extra = string.char(8, 0, 83, 82, 4, 0,
-		len % 256, math.floor(len / 256) % 256, math.floor(len / 65536) % 256, math.floor(len / 16777216))
-	return z:sub(1, 3) .. "\4" .. z:sub(5, 10) .. extra .. z:sub(11)
-end
-
 -- A truncated last member (the game closed mid-write) is dropped.
 local function gunzipMembers(data)
 	local out, pos = {}, 1
@@ -138,11 +132,68 @@ local function splitList(str, conv)
 	return out
 end
 
+-- One frame from its columns, `c[first]` being dt. Missing trailing columns
+-- count as empty; a missing cursor stays where it was.
+local function decodeFrame(c, first, state)
+	local function col(k)
+		local v = c[first + k - 1]
+		return (v == nil or v == "") and "-" or v
+	end
+	local events = {}
+	for _, e in ipairs(splitList(col(8))) do
+		events[e] = true
+	end
+	local dt = assert(tonumber(col(1)), "bad dt")
+	if col(2) == "-" then
+		state.realT = state.realT + dt / 60
+	else
+		state.realT = assert(tonumber(col(2)), "bad t")
+	end
+	local f = {
+		dt = dt,
+		t = round(state.realT * US) / US,
+		beats = splitList(col(3), tonumber),
+		taps = splitList(col(4), tonumber),
+		angles = splitList(col(5), tonumber),
+		mx = col(6) == "-" and state.mx or assert(tonumber(col(6)), "bad mx"),
+		my = col(7) == "-" and state.my or assert(tonumber(col(7)), "bad my"),
+		pause = events.pause,
+		resume = events.resume,
+		extPause = events.extPause,
+		inputs = { pressed = {}, released = {}, down = {} },
+		mb = { 0, 0, 0, 0 },
+	}
+	state.mx, state.my = f.mx, f.my
+	for _, q in ipairs(splitList(col(9))) do
+		local kind, name = q:match("^(%a+):(.+)$")
+		assert(kind and f.inputs[kind], "bad input " .. q)
+		f.inputs[kind][name] = true
+	end
+	if col(10) ~= "-" then
+		f.mb = splitList(col(10), tonumber)
+		assert(#f.mb == 4, "expected 4 mouse values")
+	end
+	return f
+end
+
+local function newFrameState()
+	return { realT = 0, mx = 0, my = 0 }
+end
+
+local function splitColumns(line)
+	local c = {}
+	for v in (line:gsub("\r$", "") .. "\t"):gmatch("([^\t]*)\t") do
+		c[#c + 1] = v
+	end
+	return c
+end
+
+-- The gzipped text format (v4 to v6).
 local function decodeText(text)
 	local header
 	local preDts, frames = {}, {}
 	local n = 0
-	local realT = 0
+	local state = newFrameState()
 	for line in text:gmatch("([^\n]*)\n?") do
 		n = n + 1
 		if n == 2 then
@@ -153,49 +204,12 @@ local function decodeText(text)
 			end
 			header.complete = true
 		elseif n > 2 and line ~= "" and line:sub(1, 1) ~= "#" then
-			local c = {}
-			for v in (line .. "\t"):gmatch("([^\t]*)\t") do
-				c[#c + 1] = v
-			end
+			local c = splitColumns(line)
 			local ok, err = pcall(function()
 				if c[1] == "pre" then
 					preDts[#preDts + 1] = assert(tonumber(c[2]))
 				elseif c[1] == "f" then
-					assert(#c == 11, "expected 11 columns")
-					local events = {}
-					for _, e in ipairs(splitList(c[9])) do
-						events[e] = true
-					end
-					local dt = assert(tonumber(c[2]))
-					if c[3] == "-" then
-						realT = realT + dt / 60
-					else
-						realT = assert(tonumber(c[3]))
-					end
-					local f = {
-						dt = dt,
-						t = round(realT * US) / US,
-						beats = splitList(c[4], tonumber),
-						taps = splitList(c[5], tonumber),
-						angles = splitList(c[6], tonumber),
-						mx = assert(tonumber(c[7])),
-						my = assert(tonumber(c[8])),
-						pause = events.pause,
-						resume = events.resume,
-						extPause = events.extPause,
-						inputs = { pressed = {}, released = {}, down = {} },
-						mb = { 0, 0, 0, 0 },
-					}
-					for _, q in ipairs(splitList(c[10])) do
-						local kind, name = q:match("^(%a+):(.+)$")
-						assert(kind and f.inputs[kind], "bad input " .. q)
-						f.inputs[kind][name] = true
-					end
-					if c[11] ~= "-" then
-						f.mb = splitList(c[11], tonumber)
-						assert(#f.mb == 4, "expected 4 mouse values")
-					end
-					frames[#frames + 1] = f
+					frames[#frames + 1] = decodeFrame(c, 2, state)
 				else
 					error("unknown line type " .. c[1])
 				end
@@ -203,6 +217,80 @@ local function decodeText(text)
 			if not ok then
 				error("line " .. n .. ": " .. tostring(err), 0)
 			end
+		end
+	end
+	return header, frames, preDts
+end
+
+-- The rows of a TSV entry, skipping blank lines, `#` comments and a column
+-- header row (first cell `dt`). A line type in the first column (`f`, `pre`,
+-- as in the text format) is dropped. When `cut` (the entry was truncated) the
+-- unfinished last line is too.
+local function tsvRows(text, cut)
+	if cut then
+		text = text:match("^(.*\n)") or ""
+	end
+	local rows = {}
+	local n = 0
+	for line in text:gmatch("([^\n]*)\n?") do
+		n = n + 1
+		local c = splitColumns(line)
+		if c[1] == "f" or c[1] == "pre" then
+			table.remove(c, 1)
+		end
+		if line:match("%S") and line:sub(1, 1) ~= "#" and c[1] ~= "dt" then
+			rows[#rows + 1] = { n = n, c = c }
+		end
+	end
+	return rows
+end
+
+-- Entries are found by file name alone, in any order and folder, any case and
+-- with any extension; `mimetype` isn't needed.
+local function decodeZip(data)
+	local found = {}
+	for _, e in ipairs(Zip.read(data)) do
+		local base = e.name:gsub("\\", "/"):match("[^/]*$"):lower()
+		local key = base:match("^([^.]+)")
+		if key and not e.name:lower():find("__macosx", 1, true) and not found[key] and e.data then
+			found[key] = e
+		end
+	end
+	local info = found.info
+	if not info then
+		error("no info.json", 0)
+	end
+	local header = json.decode(info.data)
+	assert(type(header) == "table", "info.json isn't an object")
+	local result = found.result
+	if result then
+		local ok, t = pcall(json.decode, result.data)
+		if ok and type(t) == "table" then
+			for k, v in pairs(t) do
+				header[k] = v
+			end
+			header.complete = true
+		end
+	end
+	local preDts = {}
+	if found.pre then
+		for _, row in ipairs(tsvRows(found.pre.data, not found.pre.complete)) do
+			local d = tonumber(row.c[1])
+			if not d then
+				error("pre line " .. row.n .. ": bad dt", 0)
+			end
+			preDts[#preDts + 1] = d
+		end
+	end
+	local frames = {}
+	if found.frames then
+		local state = newFrameState()
+		for _, row in ipairs(tsvRows(found.frames.data, not found.frames.complete)) do
+			local ok, f = pcall(decodeFrame, row.c, 1, state)
+			if not ok then
+				error("frames line " .. row.n .. ": " .. tostring(f), 0)
+			end
+			frames[#frames + 1] = f
 		end
 	end
 	return header, frames, preDts
@@ -332,6 +420,16 @@ local function plain(v, depth)
 end
 
 local function parseReplay(data)
+	if data:sub(1, 2) == "PK" then
+		local ok, header, frames, preDts = pcall(decodeZip, data)
+		if not ok then
+			return nil, "bad replay: " .. tostring(header)
+		end
+		if not header.complete then
+			header.ending = "incomplete"
+		end
+		return header, frames, preDts
+	end
 	if data:sub(1, 2) == "\31\139" then
 		local ok, text = pcall(gunzipMembers, data)
 		if not ok then
@@ -690,8 +788,8 @@ local function slug(s)
 	return s:sub(1, 48)
 end
 
-local function writeMember(r, text)
-	if r.file and not r.file:write(gzipMember(text)) then
+local function writeRaw(r, bytes)
+	if r.file and not r.file:write(bytes) then
 		log("replay: failed to write " .. r.path, "warning")
 		r.file:close()
 		r.file = nil
@@ -700,18 +798,18 @@ end
 
 local function flushFrames(r)
 	if #r.pending > 0 then
-		writeMember(r, table.concat(r.pending, "\n") .. "\n")
+		r.zip:write(table.concat(r.pending, "\n") .. "\n")
 		r.pending = {}
 	end
 	r.flushedAt = r.realT
 end
 
--- When the level starts. The rest of the header goes in the end line.
+-- When the level starts. The rest of the header goes in result.json.
 local function startFile(r)
 	local g = r.state
 	local metadata = g.level and g.level.metadata or {}
 	local header = {
-		version = 6,
+		version = 7,
 		level = r.level,
 		cLevel = r.cLevel,
 		variant = plain(r.variant, 0),
@@ -723,22 +821,27 @@ local function startFile(r)
 		cursor = r.cursor,
 		recordedAt = os.time(),
 	}
-	-- the game's json.encode only puts newlines between values; strings are escaped
-	local lines = { MAGIC .. json.encode(header):gsub("\n", "") }
-	lines[#lines + 1] = "# pre\tdt"
+	local pre = { "dt" }
 	for _, d in ipairs(r.preDts) do
-		lines[#lines + 1] = "pre\t" .. num(d)
+		pre[#pre + 1] = num(d)
 	end
-	lines[#lines + 1] = FRAME_COLUMNS
 	love.filesystem.createDirectory(DIR)
 	r.name = header.recordedAt .. "-" .. slug(metadata.songName)
-	r.path = DIR .. "/" .. r.name .. ".bbreplay"
+	r.path = DIR .. "/" .. r.name .. EXT
 	r.file = love.filesystem.newFile(r.path, "w")
 	if not r.file then
 		log("replay: can't write " .. r.path, "warning")
 	end
 	r.pending = {}
-	writeMember(r, table.concat(lines, "\n") .. "\n")
+	r.zip = Zip.newWriter(function(bytes)
+		writeRaw(r, bytes)
+	end)
+	-- first and stored, so the file starts with "mimetype" and the type at byte 38, as in EPUB/ODF
+	r.zip:add("mimetype", MIMETYPE, false)
+	r.zip:add("info.json", json.encode(header), true)
+	r.zip:add("pre.tsv", table.concat(pre, "\n") .. "\n", true)
+	r.zip:open("frames.tsv")
+	r.zip:write(FRAME_COLUMNS .. "\n")
 	r.flushedAt = 0
 end
 
@@ -757,14 +860,16 @@ local function finishFile(r, ending)
 			maxCombo = g.maxCombo,
 		},
 	}
-	writeMember(r, "end\t" .. json.encode(trailer):gsub("\n", "") .. "\n")
+	r.zip:close()
+	r.zip:add("result.json", json.encode(trailer), true)
+	r.zip:finish()
 	if not r.file then
 		return
 	end
 	r.file:close()
 	local path = r.path
 	if ending ~= "results" then
-		path = DIR .. "/" .. r.name .. "-" .. ending .. ".bbreplay"
+		path = DIR .. "/" .. r.name .. "-" .. ending .. EXT
 		local base = love.filesystem.getSaveDirectory() .. "/"
 		local ok, err = os.rename(base .. r.path, base .. path)
 		if not ok then
@@ -964,7 +1069,7 @@ function R.watch(data, name)
 		header = header,
 		frames = frames,
 		preDts = preDts,
-		name = name and name:gsub("^.*/", ""):gsub("%.bbreplay$", "") or "replay",
+		name = name and name:gsub("^.*/", ""):gsub("%.bbreplay$", ""):gsub("%.sbbr%.zip$", "") or "replay",
 		total = #frames > 0 and frames[#frames].t or 0,
 		speed = 1,
 		paused = false,
@@ -2475,7 +2580,7 @@ end
 local baseFiledropped = love.filedropped
 function love.filedropped(file, ...)
 	local name = file:getFilename()
-	if name:match("%.bbreplay$") then
+	if name:match("%.bbreplay$") or name:match("%.sbbr%.zip$") then
 		if not R.player and cs.name ~= "Game" and cs.name ~= "Editor" then
 			file:open("r")
 			local data = file:read()

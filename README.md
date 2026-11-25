@@ -57,7 +57,7 @@ enabled state are kept. Other arguments go to the dissection's runner.
 | `fastJson` | Parses JSON (levels, charts, save data) with [yyjson](https://github.com/ibireme/yyjson) through LuaJIT's FFI, about 5x faster than the game's Lua parser. Anything yyjson rejects goes to the Lua parser, so its errors and what it accepts are unchanged. |
 | `caseInsensitivePaths` | Levels made on Windows often refer to files with the wrong case (`Song.ogg` for `song.ogg`), which only works there. When a path doesn't exist, looks for one matching it ignoring case. Does nothing on Windows. |
 | `jsonErrorPaths` | `json.encode` errors say *where* in the structure the offending value was (`unexpected type 'function' at level.events.[12].shader`) instead of just naming the type. |
-| `replay` | Records the input of every play (`replayRecord`) into `savedata/shelly-replays/` (quit and restarted ones get `-quit`/`-restart` in the name, and can be turned off with `replaySaveUnfinished`), then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.bbreplay` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
+| `replay` | Records the input of every play (`replayRecord`) into `savedata/shelly-replays/` (quit and restarted ones get `-quit`/`-restart` in the name, and can be turned off with `replaySaveUnfinished`), then plays it back in game with seeking, frame stepping and speed control (F6 on the results screen, or drop a `.sbbr.zip` on the window). F7 during playback opens an export dialog (framerate, exact frames, upscale, quality, score screen length) and exports PNG frames. See below. |
 
 `crankWindow` is the only one that's more than a nudge — it needs SDL FFI to
 move the window, and it rewrites how `lib/mouse.lua` turns a pointer position
@@ -82,23 +82,26 @@ when it was recorded.
 
 ### Replay files
 
-A `.bbreplay` is gzipped text (`zcat x.bbreplay | less`; edit, then `gzip -c >`
-it back), written as the play goes. Line 1 is `SHELLYREPLAY6`, line 2 the
-header as one line of JSON (level, variant, rate mod, RNG seed, settings, the
-OS cursor image, ...). Lines starting with `#` are comments. Then:
+A `.sbbr.zip` is a zip archive (Linux only: it's written and read with the
+system's zlib through FFI), written as the play goes:
 
-```
-pre	<dt>
-f	<dt>	<t>	<beats>	<taps>	<angles>	<mx>	<my>	<events>	<inputs>	<mouse>
-end	<json>
-```
+- `mimetype`: `application/vnd.shelly-bb-replay+zip`, stored first and
+  uncompressed (as in EPUB/ODF), so the file has `mimetype` at byte 30 and the
+  type at byte 38.
+- `info.json`: the header (level, variant, rate mod, RNG seed, settings, the
+  OS cursor image, ...).
+- `pre.tsv`: the dts the level's objects saw while it was loading, before it
+  started, one per line.
+- `frames.tsv`: one line per Game update (below).
+- `result.json`: written when the play ends: how it ended, the result and the
+  environment hashes. Without it (the game closed mid-play) the replay still
+  plays, up to the last second or so before; such a file has no central
+  directory, which the replay reader doesn't need, but other zip tools might.
 
-The `end` line is written when the play ends: how it ended, the result and
-the environment hashes. Without it (the game closed mid-play) the replay
-still plays, up to the last second or so before.
-
-`pre` lines are the dts the level's objects saw while it was loading, before
-it started. Each `f` line is one Game update, tab-separated:
+Edit it with any zip tool. When reading, entries are found by name alone (in
+any order or folder, any case, any extension), `mimetype` isn't needed, and
+`#` lines, blank lines and a header row (starting `dt`) are skipped. Each
+`frames.tsv` line is tab-separated; missing trailing columns count as empty:
 
 | Column | |
 | --- | --- |
@@ -116,8 +119,9 @@ Lists are comma-separated, `-` when empty. Numbers are written exactly (the
 shortest decimal that reads back as the same double), since judgements depend
 on the exact values. An edited replay plays back as edited; expect `DESYNC`
 when the outcome no longer matches the header's `result`.
-Older replays (`SHELLYREPLAY5`, with `t` on every line, `SHELLYREPLAY4`, also with everything in the header, and the binary
-`VACUREPLAY`, `SHELLYREPLAY3`) still load.
+Older replays still load: `.bbreplay` files, gzipped text (`SHELLYREPLAY6`,
+`SHELLYREPLAY5` with `t` on every line, `SHELLYREPLAY4` with everything in the
+header) or binary (`VACUREPLAY`, `SHELLYREPLAY3`).
 
 Controls while watching: space pause, left/right seek 5s (shift: 1s), `,`/`.`
 step one recorded frame, `[`/`]` halve/double speed, F7 export, H hide the

@@ -2,16 +2,29 @@
 
 ## Format
 
-v6 (`SHELLYREPLAY6`) is gzipped text; the layout is in `../README.md`. It's
-written while recording, so the end of a play doesn't pause to encode it: the
-header, magic and `pre` lines when the level starts, then the pending `f` lines
-every second of real time, then the `end` line, each as its own gzip member.
-love's `decompress` stops after the first member, so each member's header has
-an FEXTRA subfield `SR` holding the member's length (u32 LE); `gunzipMembers`
-walks them, dropping a truncated last one. A single plain member (an edited
-file, v4) is read whole. The `end` line's keys are merged into the header; a
-v5 file without one gets `ending = "incomplete"` and no `result`.
-v5 writes `t` on every line. In v6 the
+v7 is a `.sbbr.zip`; the layout is in `../README.md`. It's written while
+recording, so the end of a play doesn't pause to encode it: `mimetype`,
+`info.json` and `pre.tsv` when the level starts, then `frames.tsv` as one
+deflate stream (zlib through FFI, `zip.lua`) with a `Z_SYNC_FLUSH` after the
+pending lines every second of real time, so everything flushed is decodable.
+Its local header has flag bit 3 and zero sizes; the CRC and sizes follow in a
+data descriptor. Then `result.json` and the central directory. love's own
+compression is one-shot, so it can't produce a single growing entry.
+`Zip.read` uses the central directory when there is a usable one (offsets
+relative to where it finds it, so prepended data is fine), otherwise it walks
+the local headers, inflating a streamed entry to its end or to where the data
+runs out. A cut-off entry drops its unfinished last line. `result.json`'s
+keys are merged into the header; without it, `ending = "incomplete"` and no
+`result`. CRCs aren't checked.
+
+v4 to v6 (`SHELLYREPLAY4`..`6`, `.bbreplay`) are gzipped text: the magic, the
+header as one JSON line, `pre\t<dt>` lines, `f\t...` lines (the same columns
+as `frames.tsv`) and an `end\t<json>` line (what's now `result.json`), each
+second's lines as their own gzip member. love's `decompress` stops after the
+first member, so each member's header has an FEXTRA subfield `SR` holding the
+member's length (u32 LE); `gunzipMembers` walks them, dropping a truncated
+last one. A single plain member (an edited file, v4) is read whole.
+v5 writes `t` on every line. Since v6 the
 recorder keeps the decoder's prediction (the last written `t`, exact and
 unrounded, plus each `dt`/60) and writes `t` only when that, rounded to the
 µs, differs; then it writes the exact real time and the prediction restarts
@@ -43,7 +56,7 @@ flagged the maininput queries (count, `(nameIndex-1)*3 + kind`, names in the
 header's `inputNames`) and the 4 mouse button values. v2 lacks maininput
 queries and mouse buttons, v1 also cursor positions.
 
-Changing the format means bumping the magic.
+Changing the format means bumping `version` in `info.json` (the magic, for the text format).
 
 The header's `ending` is `results`, `restart`, `quit` or `incomplete` (missing before
 2026-11-07, when only finished plays were saved). A recording is finished when
@@ -73,7 +86,7 @@ the play. It defends against mistakes, not malice: nothing is signed.
 
 Hashing runs on one thread: the game and the mods once at startup (what's
 loaded, not what's on disk later), the level and costume from `Gamestate:init`.
-Writing the `end` line waits for unfinished ones (up to 10 s each).
+Writing `result.json` waits for unfinished ones (up to 10 s each).
 
 `recordedAt` (and the file name) is when the level started. A quit or
 restarted play's file is renamed to add `-quit`/`-restart` (`os.rename` on the
