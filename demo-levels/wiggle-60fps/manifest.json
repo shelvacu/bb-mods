@@ -1,0 +1,26 @@
+{
+	"defaultVariant": "wiggle",
+	"metadata": {
+		"artist": "click track",
+		"bg": false,
+		"charter": "claude",
+		"description": "Left/right 16ths at 105 BPM. Easy with the normal paddle; after it shrinks to 16.5 degrees (capping it at 16.5 degrees per frame) it can't be hit below 63 FPS.",
+		"difficulty": 3,
+		"songName": "60 FPS Wiggle Test",
+		"lightWarning": false
+	},
+	"properties": {
+		"formatversion": 17
+	},
+	"variants": [
+		{
+			"charter": "claude",
+			"difficulty": 3,
+			"display": "Wiggle",
+			"hidden": false,
+			"levelFile": "level-wiggle.json",
+			"name": "wiggle",
+			"slot": 0
+		}
+	]
+}
