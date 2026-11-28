@@ -118,18 +118,19 @@ local function startRecording(st)
 	st:playLevel()
 end
 
--- A long-pressed point note only becomes a hold past the threshold.
 local function closeNote(note, beat)
 	note.endTime = math.max(beat, note.time)
 	note.angle2 = note.angle2 or note.angle
-	if note.autoHold then
-		if note.endTime - note.time >= load().holdThreshold then
-			note.type = note.autoHold
-		else
-			note.endTime, note.angle2 = nil, nil
-		end
-		note.autoHold = nil
-	end
+end
+
+-- A long-pressed point note is a hold past the threshold, decided at display time.
+local function isLong(n)
+	local s = load()
+	return n.holdAs and s.longPress and n.lastTime - n.time >= s.holdThreshold
+end
+
+local function noteType(n)
+	return isLong(n) and n.holdAs or n.type
 end
 
 local function finishRecording(st)
@@ -179,9 +180,8 @@ local function updateRecording(st)
 		if ev.down then
 			local note = { type = ev.type, time = beat, angle = rec.unwrapped % 360 }
 			rec.notes[#rec.notes + 1] = note
-			local auto = load().longPress and HOLD_OF[ev.type]
-			if IS_HOLD[ev.type] or auto then
-				note.autoHold = auto or nil
+			if IS_HOLD[ev.type] or HOLD_OF[ev.type] then
+				note.holdAs = HOLD_OF[ev.type]
 				note.startUnwrapped = rec.unwrapped
 				note.lastTime = beat
 				rec.open[ev.key] = note
@@ -191,6 +191,7 @@ local function updateRecording(st)
 			local note = rec.open[ev.key]
 			if note then
 				rec.open[ev.key] = nil
+				note.lastTime = beat
 				closeNote(note, beat)
 			end
 		end
@@ -221,11 +222,11 @@ local function pendingEvents(st)
 	local shift = p.shiftMs / 60000 * songBpm(st)
 	local out, seen, merged = {}, {}, 0
 	for _, n in ipairs(p.notes) do
-		local e = { type = n.type, time = snapTo(n.time + shift, p.beatSnap) }
+		local e = { type = noteType(n), time = snapTo(n.time + shift, p.beatSnap) }
 		local a1 = snapAngle(n.angle, p.angleSnap)
 		local wrap = math.floor(a1 / 360) * 360
 		e.angle = a1 - wrap
-		if IS_HOLD[n.type] then
+		if IS_HOLD[e.type] then
 			local endTime = snapTo(n.endTime + shift, p.beatSnap)
 			if endTime <= e.time and n.endTime > n.time and p.beatSnap ~= 0 then
 				endTime = e.time + 1 / p.beatSnap
@@ -298,6 +299,16 @@ setting = function(new, old)
 	return new
 end
 
+local function longPressWidgets(s)
+	s.longPress = setting(helpers.InputBool("Long press makes a hold", s.longPress), s.longPress)
+	imgui.SetItemTooltip("Holding a block key past the threshold makes a hold; a mine key, a mine hold. Also applies to pending notes.")
+	imgui.BeginDisabled(not s.longPress)
+	imgui.SetNextItemWidth(110)
+	s.holdThreshold = setting(math.max(helpers.InputFloat("Hold threshold (beats)", s.holdThreshold, 0.125), 0), s.holdThreshold)
+	imgui.SetItemTooltip("Song beats, so it scales with the recording speed. Compared before snapping.")
+	imgui.EndDisabled()
+end
+
 local function drawWindow(st)
 	local s = load()
 	helpers.SetNextWindowPos(10, 280, "ImGuiCond_FirstUseEver")
@@ -327,6 +338,7 @@ local function drawWindow(st)
 		imgui.SetNextItemWidth(110)
 		pending.shiftMs = helpers.InputFloat("Shift (ms)", pending.shiftMs, 5)
 		imgui.SetItemTooltip("Moves every pending note later (or earlier, negative), before snapping.")
+		longPressWidgets(s)
 		if imgui.Button("Playtest") then
 			st.startBeat = st.editorBeat + st.offset - 1
 			st:playLevel()
@@ -390,13 +402,9 @@ local function drawWindow(st)
 		listening = "new"
 	end
 	imgui.TextDisabled("Hold types last while the key is held.")
-	s.longPress = setting(helpers.InputBool("Long press makes a hold", s.longPress), s.longPress)
-	imgui.SetItemTooltip("Holding a block key past the threshold places a hold; a mine key, a mine hold.")
-	imgui.BeginDisabled(not s.longPress)
-	imgui.SetNextItemWidth(110)
-	s.holdThreshold = setting(math.max(helpers.InputFloat("Threshold (beats)", s.holdThreshold, 0.125), 0), s.holdThreshold)
-	imgui.SetItemTooltip("Song beats, so it scales with the recording speed. Compared before snapping.")
-	imgui.EndDisabled()
+	if not pending then
+		longPressWidgets(s)
+	end
 
 	imgui.End()
 	if saveSoon and not imgui.IsAnyItemActive() then
@@ -447,10 +455,9 @@ local function drawRecording(st)
 		end
 	end
 	rec.flashes = keep
-	local threshold = load().holdThreshold
 	for _, n in pairs(rec.open) do
 		local pos = helpers.rotate(p:getDistance(), n.angle2 or n.angle, p.x, p.y)
-		local short = n.autoHold and n.lastTime - n.time < threshold
+		local short = n.holdAs and not isLong(n)
 		love.graphics.setColor(1, 1, 1, short and 0.3 or 1)
 		love.graphics.circle("fill", pos[1], pos[2], 4)
 	end
