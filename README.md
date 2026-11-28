@@ -53,6 +53,7 @@ enabled state are kept. Other arguments go to the dissection's runner.
 | `playHistory` | Writes one JSON file per finished play into `savedata/shelly-play-history/`, with the chart, score, rate mod and accessibility settings in use. |
 | `mapNotes` | Press N in the song select to write a note on the selected level ("too hard", "meme map", ...). It shows on the level's row and in its song info. The editor offers the notes you use most as one-click picks. Stored in `savedata/shelly-map-notes.json`, keyed by level folder. Needs imgui. |
 | `noteRecorder` | A "Note recorder" window in the editor for charting by playing along. "Record from editor beat" playtests at the recorder's speed (0.1x–2x), with the song, Cranky and the existing notes. Each bound key (default `a` `s` `d` `f` block, `r` hold) places a note at Cranky's angle and the current beat, corrected for input offset. Hold types (hold, mineHold, trace) run from press to release, ending at Cranky's angle on release. Holding a block (or mine) key past a threshold (default 0.5 song beats, adjustable, can be turned off) makes a hold (or mineHold) instead; both settings also apply to pending notes. Esc or P stops; the notes are then pending, drawn in blue, with their own beat snap, angle snap and a ms shift (taken before snapping), until Accept (one undo step) or Discard. Pending notes are in every editor playtest (P, or Playtest in the window), and recording again adds to them. With "lookahead" on, recordings play the song in mono in one ear and N beats ahead in the other, so you can hear what's coming. Settings are saved in `savedata/shelly-note-recorder.json`. Needs imgui. |
+| `remoteEditor` | Lets the [chart editor](#chart-editor) edit the level open in the game's editor, over a localhost socket (port 47321, or `SHELLY_EDITOR_PORT`). |
 | `linuxDpi` | On Linux, ignores the display scale factor (e.g. 150% under XWayland), which otherwise renders the game bigger than its window so only the top-left shows. Same as `project.forceDPIScale = true` / `useDPIScale = false`, without editing `project.lua`. |
 | `ingameFps` | Appends an FPS readout to the in-game accuracy/miss counter. |
 | `fastJson` | Parses JSON (levels, charts, save data) with [yyjson](https://github.com/ibireme/yyjson) through LuaJIT's FFI, about 5x faster than the game's Lua parser. Anything yyjson rejects goes to the Lua parser, so its errors and what it accepts are unchanged. |
@@ -63,6 +64,38 @@ enabled state are kept. Other arguments go to the dissection's runner.
 `crankWindow` is the only one that's more than a nudge — it needs SDL FFI to
 move the window, and it rewrites how `lib/mouse.lua` turns a pointer position
 into game coordinates. The rest are a handful of lines each.
+
+## Chart editor
+
+`chart-editor/` is a separate app (Rust, GTK4, OpenGL) for charting, in its
+own window at whatever size you like:
+
+```sh
+nix run git+https://git.uninsane.org/shelvacu/beatblock-mods#chart-editor
+```
+
+Open a level in the game's editor (with `remoteEditor` on); the chart editor
+connects and shows it. The game stays the source of truth: every edit is an
+editor command in the game, so undo/redo, save and playtest are the game's own,
+and the in-game editor sees the same level.
+
+Columns, left to right, all sharing one time axis (later is up):
+
+- **Inspector**: the selected events' properties, as the game's own property
+  panels define them, plus any other fields as raw JSON. Several events at
+  once: editing a field sets it on all of them.
+- **Events lane**: non-note events (VFX, BPM changes, ...), selectable.
+- **Notes**: angle left to right, wrapping forever (pan with shift+wheel).
+- **MIDI** (optional): a piano roll of a `.mid` in the level folder, or one
+  dropped on the window, with a per-level offset and per-track toggles. Its
+  note onsets can also be drawn as lines in the notes column, and snapped to.
+- **Spectrogram**: mel spectrogram of the song, cached in
+  `~/.cache/bb-chart-editor`.
+
+Space playtests in the game from the cursor (at the speed in the toolbar),
+R records with `noteRecorder`; the recorder's pending notes show in blue with
+its snap/shift controls and Accept/Discard in the inspector. The key and mouse
+bindings are listed in the inspector when nothing is selected.
 
 ## `replay`
 
