@@ -473,15 +473,17 @@ function Gamestate:setFgDraw(f)
 	return baseSetFgDraw(self, f)
 end
 
+local function lookaheadOn()
+	local s = load()
+	return rec and enabled() and s.lookahead and s.lookaheadBeats > 0
+end
+
 -- Pending notes go into the play's copy of the events (resetLevel), and
--- straight back out.
+-- straight back out. With lookahead, the song starts early (see play's onBeat).
 local function wrapPlayLevel(st)
 	local base = st.playLevel
 	function st.playLevel(self, ...)
-		local added = enabled() and pending and pending.level == self.level and pendingEvents(self)
-		if not added or #added == 0 then
-			return base(self, ...)
-		end
+		local added = enabled() and pending and pending.level == self.level and pendingEvents(self) or {}
 		local events = self.level.events
 		local n = #events
 		for _, e in ipairs(added) do
@@ -494,6 +496,14 @@ local function wrapPlayLevel(st)
 		if not ok then
 			error(err, 0)
 		end
+		if lookaheadOn() then
+			for _, e in ipairs(self.playEvents or {}) do
+				if e.type == "play" and not e.shellyTime then
+					e.shellyTime = e.time
+					e.time = e.time - load().lookaheadBeats
+				end
+			end
+		end
 	end
 end
 
@@ -505,7 +515,8 @@ function Gamestate:setUpdate(f)
 	return baseSetUpdate(self, f)
 end
 
--- Stereo copy of the song: one channel now, the other `shift` frames ahead.
+-- Stereo copy of the song: one channel now, the other `shift` frames ahead,
+-- starting `shift` frames early so the ahead one starts with the song.
 local lookaheadCache
 local function lookaheadData(sd, shift, left, volume)
 	local c = lookaheadCache
@@ -513,7 +524,7 @@ local function lookaheadData(sd, shift, left, volume)
 		return c.data
 	end
 	local n, ch = sd:getSampleCount(), sd:getChannelCount()
-	local out = love.sound.newSoundData(n, sd:getSampleRate(), 16, 2)
+	local out = love.sound.newSoundData(n + shift, sd:getSampleRate(), 16, 2)
 	local dst = ffi.cast("int16_t*", out:getFFIPointer())
 	local nowCh, aheadCh = left and 1 or 0, left and 0 or 1
 	if sd:getBitDepth() == 16 then
@@ -524,9 +535,9 @@ local function lookaheadData(sd, shift, left, volume)
 		else
 			mono = function(i) return src[i * ch] end
 		end
-		for i = 0, n - 1 do
-			dst[2 * i + nowCh] = mono(i)
-			dst[2 * i + aheadCh] = i + shift < n and mono(i + shift) * volume or 0
+		for j = 0, n + shift - 1 do
+			dst[2 * j + nowCh] = j >= shift and mono(j - shift) or 0
+			dst[2 * j + aheadCh] = j < n and mono(j) * volume or 0
 		end
 	else
 		local function mono(i)
@@ -536,9 +547,9 @@ local function lookaheadData(sd, shift, left, volume)
 			end
 			return math.max(-32768, math.min(32767, v / ch * 32767))
 		end
-		for i = 0, n - 1 do
-			dst[2 * i + nowCh] = mono(i)
-			dst[2 * i + aheadCh] = i + shift < n and mono(i + shift) * volume or 0
+		for j = 0, n + shift - 1 do
+			dst[2 * j + nowCh] = j >= shift and mono(j - shift) or 0
+			dst[2 * j + aheadCh] = j < n and mono(j) * volume or 0
 		end
 	end
 	lookaheadCache = { sd = sd, shift = shift, left = left, volume = volume, data = out }
@@ -551,15 +562,25 @@ end
 
 local basePlayOnBeat = Event.onBeat.play
 Event.onBeat.play = function(event, ...)
-	local s = load()
-	if not (rec and enabled() and s.lookahead and s.lookaheadBeats > 0 and cs.soundData) then
+	if not (lookaheadOn() and cs.soundData) then
 		return basePlayOnBeat(event, ...)
 	end
+	local s = load()
 	local sd = cs.soundData
-	local shift = math.floor(s.lookaheadBeats * 60 / event.bpm * sd:getSampleRate() + 0.5)
+	local rate = sd:getSampleRate()
+	local shift = math.floor(s.lookaheadBeats * 60 / event.bpm * rate + 0.5)
+	local initial = cs.timingInfo.initial
+	local time = event.shellyTime or event.time
+	cs.timingInfo.initial = {
+		bpm = initial.bpm,
+		timeOffsetSeconds = (initial.timeOffsetSeconds or 0) + shift / rate,
+		beatOffset = time,
+	}
 	cs.soundData = lookaheadData(sd, shift, s.lookaheadLeft, s.lookaheadVolume)
 	local ok, err = pcall(basePlayOnBeat, event, ...)
 	cs.soundData = sd
+	cs.timingInfo.initial = initial
+	cs.songOffset = time
 	if not ok then
 		error(err, 0)
 	end
