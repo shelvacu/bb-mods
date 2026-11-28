@@ -16,7 +16,7 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
 /// Seconds of audio the decoder keeps ahead of the output.
-const AHEAD: f64 = 0.12;
+const AHEAD: f64 = 0.4;
 
 #[derive(Clone, Copy)]
 pub struct Mix {

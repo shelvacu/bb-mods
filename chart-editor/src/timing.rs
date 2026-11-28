@@ -154,7 +154,7 @@ pub fn retimed(evs: &[TimingEvent], i: usize, keep_audio: bool, f: impl FnOnce(&
             }
             let sec = old.beat_to_sec(evs[k].beat);
             let partial = Timing::from_events(&out[..k]);
-            out[k].beat = crate::app::round(partial.sec_to_beat(sec));
+            out[k].beat = crate::app::round_to(partial.sec_to_beat(sec), 6);
         }
     }
     out

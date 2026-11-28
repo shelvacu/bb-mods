@@ -4,7 +4,7 @@
 use crate::app::{Shared, round};
 use crate::doc::{Event, Op, Prop};
 use gtk::prelude::*;
-use gtk::gdk;
+use gtk::{gdk, glib};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,6 +21,7 @@ pub struct Inspector {
     updating: Rc<Cell<bool>>,
     app: Shared,
     pub poke: RefCell<Option<Rc<dyn Fn()>>>,
+    pub focus_canvas: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 /// pseudo key for a bookmark's r, g and b
@@ -101,6 +102,7 @@ impl Inspector {
             updating: Rc::new(Cell::new(false)),
             app,
             poke: RefCell::new(None),
+            focus_canvas: RefCell::new(None),
         })
     }
 
@@ -370,6 +372,12 @@ impl Inspector {
     }
 
     fn rebuild(self: &Rc<Self>, evs: &[Event]) {
+        // GTK would move focus to the first new field, where keys edit it
+        if self.content.focus_child().is_some()
+            && let Some(f) = self.focus_canvas.borrow().clone()
+        {
+            glib::idle_add_local_once(move || f());
+        }
         while let Some(c) = self.content.first_child() {
             self.content.remove(&c);
         }

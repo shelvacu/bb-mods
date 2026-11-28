@@ -287,6 +287,12 @@ impl Ui {
                 u.canvas.poke(&u.app);
             }));
         }
+        {
+            let u = ui.clone();
+            *inspector.focus_canvas.borrow_mut() = Some(Rc::new(move || {
+                u.canvas.area.grab_focus();
+            }));
+        }
 
         // wiring
         let simple = |b: &gtk::Button, msg: &'static str| {

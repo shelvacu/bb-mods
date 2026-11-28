@@ -1009,6 +1009,12 @@ impl App {
     }
 }
 
+/// To `places` decimals, for values computed rather than typed.
+pub fn round_to(x: f64, places: i32) -> f64 {
+    let m = 10f64.powi(places);
+    (x * m).round() / m
+}
+
 /// Rounds away float noise (0.1 + 0.2) so saved charts stay tidy.
 pub fn round(x: f64) -> f64 {
     let r = (x * 1e6).round() / 1e6;
@@ -1281,12 +1287,12 @@ impl App {
         let new = match i {
             Some(i) if !offset && beat > evs[i].beat + 1e-6 => {
                 let bpm = ((beat - evs[i].beat) * 60.0 / (sec - pts[i].sec)).clamp(5.0, 3000.0);
-                retimed(&evs, i, keep, |e| e.bpm = round(bpm))
+                retimed(&evs, i, keep, |e| e.bpm = round_to(bpm, 4))
             }
             _ => {
                 let p0 = &evs[0];
                 let off = sec - (beat - p0.beat) * 60.0 / p0.bpm;
-                retimed(&evs, 0, keep, |e| e.offset = round(off))
+                retimed(&evs, 0, keep, |e| e.offset = round_to(off, 6))
             }
         };
         self.timing_preview = Some(Timing::from_events(&new));
@@ -1327,7 +1333,7 @@ impl App {
         let play_beat = old_evs.iter().find(|e| e.is_play).map(|e| e.beat).unwrap_or(0.0);
         let pivot = changed_from.max(play_beat);
         let timing_ids: HashSet<&str> = old_evs.iter().map(|e| e.id.as_str()).collect();
-        let remap = |b: f64| round(new.sec_to_beat(old.beat_to_sec(b)));
+        let remap = |b: f64| round_to(new.sec_to_beat(old.beat_to_sec(b)), 6);
         for e in &self.doc.events {
             let t = e.time();
             if t <= pivot || timing_ids.contains(e.id.as_str()) {
@@ -1339,7 +1345,7 @@ impl App {
                 set.insert("time".into(), json!(nt));
             }
             if let Some(d) = e.num("duration").filter(|d| *d > 0.0) {
-                let nd = round(remap(t + d) - nt);
+                let nd = round_to(remap(t + d) - nt, 6);
                 if nd != d {
                     set.insert("duration".into(), json!(nd));
                 }
