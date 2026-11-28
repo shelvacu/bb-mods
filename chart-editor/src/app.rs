@@ -868,6 +868,7 @@ impl App {
     // view ----------------------------------------------------------------
 
     pub fn scroll_to(&mut self, beat: f64) {
+        self.view.zoom_anchor = None;
         self.view.target_beat = beat;
         self.seek_dirty = true;
     }

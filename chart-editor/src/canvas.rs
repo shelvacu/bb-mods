@@ -754,6 +754,7 @@ fn on_motion(ap: &mut app::App, x: f64, y: f64, state: gdk::ModifierType) -> boo
         }
         Drag::Pan { x: lx, y: ly } => {
             let (dx, dy) = (x - lx, y - ly);
+            ap.view.zoom_anchor = None;
             ap.view.target_beat += dy / ap.view.ppb;
             ap.view.beat = ap.view.target_beat;
             ap.view.target_ac -= dx / ap.view.ppd;
@@ -766,6 +767,7 @@ fn on_motion(ap: &mut app::App, x: f64, y: f64, state: gdk::ModifierType) -> boo
             let dy = y - ly;
             let moved = moved || dy.abs() > 2.0;
             if moved {
+                ap.view.zoom_anchor = None;
                 ap.view.target_beat += dy / ap.view.ppb;
                 ap.view.beat = ap.view.target_beat;
                 ap.seek_dirty = true;
@@ -976,6 +978,7 @@ fn on_scroll(ap: &mut app::App, dx: f64, dy: f64, wheel: bool, state: gdk::Modif
         }
     }
     if !ctrl && !alt && !shift && dy != 0.0 {
+        ap.view.zoom_anchor = None;
         let px = if wheel { -dy * 80.0 } else { -dy };
         ap.view.target_beat += px / ap.view.ppb;
         if !wheel {

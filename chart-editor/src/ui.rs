@@ -568,6 +568,7 @@ impl Ui {
                     {
                         let ours = ap.last_seek_sent.is_some_and(|(_, t)| t.elapsed().as_millis() < 400);
                         if !ours && matches!(ap.drag, app::Drag::None) {
+                            ap.view.zoom_anchor = None;
                             ap.view.target_beat = b;
                             self.last_cursor_from_game.set(Some(Instant::now()));
                         }
