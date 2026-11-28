@@ -43,7 +43,8 @@ pub struct Canvas {
     uploaded: Cell<(u64, u64, u64)>,
     ticking: Cell<bool>,
     last_tick: Cell<Option<i64>>,
-    frames: RefCell<(Instant, u32, f64)>,
+    /// (since, frames, fps, worst cpu ms this period, shown worst ms)
+    frames: RefCell<(Instant, u32, f64, f64, f64)>,
     /// called when selection/doc/tool change, so the side panels update
     pub on_change: RefCell<Option<Box<dyn Fn()>>>,
 }
@@ -66,9 +67,8 @@ fn fmt_beat(b: f64) -> String {
 
 pub fn fmt_time(s: f64) -> String {
     let neg = s < 0.0;
-    let s = s.abs();
-    let m = (s / 60.0).floor();
-    format!("{}{}:{:06.3}", if neg { "-" } else { "" }, m, s - m * 60.0)
+    let ms = (s.abs() * 1000.0).round() as u64;
+    format!("{}{}:{:02}.{:03}", if neg { "-" } else { "" }, ms / 60000, ms / 1000 % 60, ms % 1000)
 }
 
 impl Canvas {
@@ -87,7 +87,7 @@ impl Canvas {
             uploaded: Cell::new((u64::MAX, u64::MAX, u64::MAX)),
             ticking: Cell::new(false),
             last_tick: Cell::new(None),
-            frames: RefCell::new((Instant::now(), 0, 0.0)),
+            frames: RefCell::new((Instant::now(), 0, 0.0, 0.0, 0.0)),
             on_change: RefCell::new(None),
         });
         {
@@ -160,6 +160,13 @@ impl Canvas {
     }
 
     fn render(&self, app: &Shared, area: &gtk::GLArea) {
+        let t0 = Instant::now();
+        self.render_inner(app, area);
+        let mut f = self.frames.borrow_mut();
+        f.3 = f.3.max(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    fn render_inner(&self, app: &Shared, area: &gtk::GLArea) {
         let mut rb = self.renderer.borrow_mut();
         let Some(r) = rb.as_mut() else { return };
         let mut ap = app.borrow_mut();
@@ -363,7 +370,7 @@ impl Canvas {
         let b = &ap.base;
         let (sa, sn) = range(&b.seg_b0, blo - pad - b.seg_maxlen, bhi + pad);
         let (na, nn) = range(&b.note_beats, blo - pad, bhi + pad);
-        let dim = if ap.pending.is_some() { mode::NORMAL } else { mode::NORMAL };
+        let dim = mode::NORMAL;
         for c in copies(b.amin, b.amax) {
             r.draw_segs(SegSlot::Base, sa, sn, c, (0.0, 0.0), dim);
         }
@@ -505,10 +512,10 @@ impl Canvas {
             f.1 += 1;
             let el = f.0.elapsed().as_secs_f64();
             if el >= 0.5 {
-                f.2 = f.1 as f64 / el;
-                *f = (Instant::now(), 0, f.2);
+                *f = (Instant::now(), 0, f.1 as f64 / el, 0.0, f.3);
             }
-            r.draw_text(&format!("{:.0} fps", f.2), w as f32 - 6.0, HEADER_H as f32 + 4.0, 1.0, [0.6, 1.0, 0.6, 1.0]);
+            let txt = format!("{:.0} fps, worst frame {:.2} ms cpu", f.2, f.4);
+            r.draw_text(&txt, w as f32 - 6.0, HEADER_H as f32 + 4.0, 1.0, [0.6, 1.0, 0.6, 1.0]);
         }
     }
 
@@ -1110,7 +1117,11 @@ fn draw_spec(r: &mut Renderer, ap: &app::App, sp: &crate::spectro::Spectrogram, 
     }
     let (x0, x1) = (g.spec.0 as f32, g.spec.1 as f32);
     let pts = t.points();
-    let range = (ap.settings.spec_floor, ap.settings.spec_ceil);
+    let (range, off): ((f32, f32), &[f32]) = if ap.settings.spec_auto {
+        (sp.auto_range, &sp.band_offset)
+    } else {
+        ((ap.settings.spec_floor, ap.settings.spec_ceil), &[0.0; BINS])
+    };
     for tile in f0 / TILE..f1.div_ceil(TILE) {
         let ta = (tile * TILE) as f64 * lfs;
         let tb = ((tile * TILE + TILE).min(frames)) as f64 * lfs;
@@ -1145,6 +1156,6 @@ fn draw_spec(r: &mut Renderer, ap: &app::App, sp: &crate::spectro::Spectrogram, 
                 [x0, yb, u0, vb],
             ]);
         }
-        r.draw_spec(level, tile, &verts, range);
+        r.draw_spec(level, tile, &verts, range, off);
     }
 }

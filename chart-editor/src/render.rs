@@ -82,7 +82,6 @@ pub const FLAG_PENDING: f32 = 2.0;
 pub mod mode {
     pub const NORMAL: f32 = 0.0;
     pub const GHOST: f32 = 1.0;
-    pub const DIM: f32 = 2.0;
 }
 
 const HEADER: &str = r#"#version 330 core
@@ -96,6 +95,7 @@ uniform float u_ppd;
 uniform float u_copy;
 uniform vec2 u_shift;
 uniform float u_mode;
+uniform float u_nscale;
 float ypos(vec2 b) { return u_cy - ((b.x - u_vbeat.x) + (b.y - u_vbeat.y) + u_shift.x) * u_ppb; }
 float xpos(float a) { return u_ax + (a + u_copy + u_shift.y - u_ac) * u_ppd; }
 vec4 ndc(vec2 p) { return vec4(p.x / u_screen.x * 2.0 - 1.0, 1.0 - p.y / u_screen.y * 2.0, 0.0, 1.0); }
@@ -121,7 +121,7 @@ float radius(float k) {
     return 6.5;
 }
 void main() {
-    float r = radius(a_kind);
+    float r = radius(a_kind) * (a_kind == 15.0 ? 1.0 : u_nscale);
     vec2 c = CORNER[gl_VertexID];
     float ext = r + 2.5;
     vec2 center = a_kind == 15.0 ? vec2(u_ax, ypos(a_beat)) : vec2(xpos(a_angle), ypos(a_beat));
@@ -207,7 +207,7 @@ void main() {
     float len = length(d);
     vec2 dir = len > 0.001 ? d / len : vec2(0.0, -1.0);
     vec2 n = vec2(-dir.y, dir.x);
-    float w = a_kind == 2.0 ? 1.6 : 3.2;
+    float w = (a_kind == 2.0 ? 1.6 : 3.2) * u_nscale;
     if (mod(floor(a_flags / 4.0), 2.0) >= 1.0) w += 2.0;
     w += 1.0;
     vec2 c = CORNER[gl_VertexID];
@@ -287,6 +287,7 @@ const SPEC_FS: &str = r#"
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform vec2 u_range;
+uniform float u_off[128];
 out vec4 o;
 vec3 magma(float t) {
     const vec3 c0 = vec3(-0.002136485053939582, -0.000749655052795221, -0.005386127855323933);
@@ -300,7 +301,7 @@ vec3 magma(float t) {
 }
 void main() {
     float q = texture(u_tex, v_uv).r;
-    float db = q * 120.0 - 120.0;
+    float db = q * 120.0 - 120.0 + u_off[clamp(int(v_uv.x * 128.0), 0, 127)];
     float t = clamp((db - u_range.x) / (u_range.y - u_range.x), 0.0, 1.0);
     o = vec4(clamp(magma(t), 0.0, 1.0), 1.0);
 }
@@ -338,7 +339,7 @@ unsafe fn compile(gl: &glow::Context, vs: &str, fs: &str, names: &[&'static str]
         }
         let mut loc = HashMap::new();
         for n in [
-            "u_screen", "u_vbeat", "u_ppb", "u_cy", "u_ax", "u_ac", "u_ppd", "u_copy", "u_shift", "u_mode",
+            "u_screen", "u_vbeat", "u_ppb", "u_cy", "u_ax", "u_ac", "u_ppd", "u_copy", "u_shift", "u_mode", "u_nscale",
         ]
         .iter()
         .chain(names)
@@ -509,7 +510,7 @@ impl Renderer {
             let seg = compile(&gl, SEG_VS, SEG_FS, &[]);
             let midi = compile(&gl, MIDI_VS, FLAT_FS, &["u_mx", "u_kmin", "u_kw"]);
             let rect = compile(&gl, RECT_VS, FLAT_FS, &[]);
-            let spec = compile(&gl, TEX_VS, SPEC_FS, &["u_tex", "u_range"]);
+            let spec = compile(&gl, TEX_VS, SPEC_FS, &["u_tex", "u_range", "u_off"]);
             let text = compile(&gl, TEX_VS, TEXT_FS, &["u_tex", "u_color"]);
             let mut notes = HashMap::new();
             for s in [NoteSlot::Base, NoteSlot::Sel, NoteSlot::Moving, NoteSlot::Pending, NoteSlot::Ghost, NoteSlot::Lane] {
@@ -616,6 +617,8 @@ impl Renderer {
             gl.uniform_1_f32(u("u_copy"), (copy - w.ac) as f32);
             gl.uniform_2_f32(u("u_shift"), shift.0 as f32, shift.1 as f32);
             gl.uniform_1_f32(u("u_mode"), mode);
+            // shrink notes once beats are closer than they are big
+            gl.uniform_1_f32(u("u_nscale"), (w.ppb / 36.0).clamp(0.3, 1.0) as f32);
         }
     }
 
@@ -721,7 +724,7 @@ impl Renderer {
     }
 
     /// quads: (x, y, u, v) triangles for one tile
-    pub fn draw_spec(&mut self, level: usize, tile: usize, verts: &[[f32; 4]], range: (f32, f32)) {
+    pub fn draw_spec(&mut self, level: usize, tile: usize, verts: &[[f32; 4]], range: (f32, f32), off: &[f32]) {
         let Some(Some(tex)) = self.spec_tiles.tiles.get(level).and_then(|l| l.get(tile)) else { return };
         let tex = *tex;
         unsafe {
@@ -732,6 +735,7 @@ impl Renderer {
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             gl.uniform_1_i32(self.spec.loc.get("u_tex"), 0);
             gl.uniform_2_f32(self.spec.loc.get("u_range"), range.0, range.1);
+            gl.uniform_1_f32_slice(self.spec.loc.get("u_off"), off);
             self.texq.draw(gl, 0, verts.len());
         }
     }
@@ -799,10 +803,6 @@ impl Renderer {
         let (w, h) = (pw as f32 / self.scale, ph as f32 / self.scale);
         self.texts.insert(s.to_string(), TextTex { tex, w, h, used: self.frame });
         Some((tex, w, h))
-    }
-
-    pub fn text_size(&mut self, s: &str) -> (f32, f32) {
-        self.text_tex(s).map(|t| (t.1, t.2)).unwrap_or((0.0, 0.0))
     }
 
     /// `align`: 0 left, 0.5 centre, 1 right of x; y is the top.

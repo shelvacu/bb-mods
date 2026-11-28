@@ -268,7 +268,6 @@ impl Inspector {
             let help = label(HELP);
             help.add_css_class("caption");
             help.add_css_class("monospace");
-            help.set_selectable(true);
             self.content.append(&help);
             return;
         }

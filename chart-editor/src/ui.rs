@@ -62,9 +62,9 @@ impl Ui {
         let conn = gtk::Label::new(Some("○ offline"));
         conn.add_css_class("dim-label");
         header.pack_start(&conn);
-        let undo = gtk::Button::from_icon_name("edit-undo-symbolic");
+        let undo = gtk::Button::with_label("Undo");
         undo.set_tooltip_text(Some("Undo (ctrl+z)"));
-        let redo = gtk::Button::from_icon_name("edit-redo-symbolic");
+        let redo = gtk::Button::with_label("Redo");
         redo.set_tooltip_text(Some("Redo (ctrl+shift+z)"));
         let save = gtk::Button::with_label("Save");
         save.set_tooltip_text(Some("Save both files (ctrl+s)"));
@@ -81,7 +81,7 @@ impl Ui {
         header.set_title_widget(Some(&title_box));
 
         let menu_btn = gtk::MenuButton::new();
-        menu_btn.set_icon_name("open-menu-symbolic");
+        menu_btn.set_label("View");
         header.pack_end(&menu_btn);
         let rec_btn = gtk::Button::with_label("● Record");
         rec_btn.set_tooltip_text(Some("Record notes with the note recorder from the cursor (r)"));
@@ -146,7 +146,8 @@ impl Ui {
         let c_sync = check("Move the game editor's cursor along", s.sync_cursor);
         let c_raise = check("Raise the game window on playtest", s.raise_game);
         let c_fps = check("Show FPS", s.show_fps);
-        for c in [&c_midi, &c_guides, &c_snapmidi, &c_follow, &c_return, &c_sync, &c_raise, &c_fps] {
+        let c_auto = check("Spectrogram auto levels", s.spec_auto);
+        for c in [&c_midi, &c_guides, &c_snapmidi, &c_follow, &c_return, &c_sync, &c_raise, &c_fps, &c_auto] {
             pop_box.append(c);
         }
         let grid = gtk::Grid::new();
@@ -345,6 +346,7 @@ impl Ui {
         bind(&c_sync, |s, v| s.sync_cursor = v);
         bind(&c_raise, |s, v| s.raise_game = v);
         bind(&c_fps, |s, v| s.show_fps = v);
+        bind(&c_auto, |s, v| s.spec_auto = v);
         {
             let u = ui.clone();
             floor.connect_value_changed(move |b| {
@@ -627,6 +629,7 @@ impl Ui {
                         spectro::Msg::Done => {
                             if let Some(s) = ap.spec.as_mut() {
                                 s.done = true;
+                                s.auto_levels();
                             }
                         }
                         spectro::Msg::Error(e) => ap.spec_error = Some(e),
@@ -794,7 +797,6 @@ fn status_text(ap: &App) -> String {
         }
         s.push_str(&format!("   {:.1} bpm", ap.timing.bpm_at(b)));
     }
-    let notes = ap.base.notes.len();
-    s.push_str(&format!("      {} events, {} note marks, {} selected", ap.doc.events.len(), notes, ap.sel.len()));
+    s.push_str(&format!("      {} events, {} selected", ap.doc.events.len(), ap.sel.len()));
     s
 }

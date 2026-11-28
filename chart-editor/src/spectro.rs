@@ -41,9 +41,6 @@ pub enum Msg {
     Error(String),
 }
 
-pub fn db_of(q: f32) -> f32 {
-    q / 255.0 * DB_RANGE - DB_RANGE
-}
 
 /// What the UI keeps: level 0 plus a max-pooled pyramid, and which tiles
 /// changed since they were last uploaded.
@@ -54,6 +51,10 @@ pub struct Spectrogram {
     pub dirty: Vec<Vec<bool>>,
     pub done: bool,
     pub received: usize,
+    /// dB added per band to flatten the average spectrum
+    pub band_offset: [f32; BINS],
+    /// (floor, ceiling) dB after band_offset, from percentiles
+    pub auto_range: (f32, f32),
 }
 
 impl Spectrogram {
@@ -69,9 +70,51 @@ impl Spectrogram {
             }
             n = n.div_ceil(2);
         }
-        Spectrogram { path, meta, levels, dirty, done: false, received: 0 }
+        Spectrogram {
+            path,
+            meta,
+            levels,
+            dirty,
+            done: false,
+            received: 0,
+            band_offset: [0.0; BINS],
+            auto_range: (-70.0, -10.0),
+        }
     }
 
+    /// Flattens the average spectrum and picks a display range from
+    /// percentiles, sampling the coarsest level that has some detail.
+    pub fn auto_levels(&mut self) {
+        let l = self.levels.iter().position(|v| v.len() / BINS <= 1 << 14).unwrap_or(self.levels.len() - 1);
+        let data = &self.levels[l];
+        let n = data.len() / BINS;
+        if n == 0 {
+            return;
+        }
+        let db = |q: u8| q as f32 / 255.0 * DB_RANGE - DB_RANGE;
+        let mut mean = [0f32; BINS];
+        for f in 0..n {
+            for (b, m) in mean.iter_mut().enumerate() {
+                *m += db(data[f * BINS + b]);
+            }
+        }
+        let global = mean.iter().sum::<f32>() / (BINS * n) as f32;
+        for (b, m) in mean.iter().enumerate() {
+            self.band_offset[b] = (global - m / n as f32) * 0.8;
+        }
+        let mut vals: Vec<f32> = Vec::with_capacity(n * BINS);
+        for f in 0..n {
+            for b in 0..BINS {
+                vals.push(db(data[f * BINS + b]) + self.band_offset[b]);
+            }
+        }
+        vals.sort_by(f32::total_cmp);
+        let pct = |p: f64| vals[((vals.len() - 1) as f64 * p) as usize];
+        self.auto_range = (pct(0.35), pct(0.998));
+    }
+}
+
+impl Spectrogram {
     pub fn frames(&self, level: usize) -> usize {
         self.levels[level].len() / BINS
     }

@@ -56,10 +56,6 @@ impl Bridge {
         (Bridge { stream }, rx)
     }
 
-    pub fn connected(&self) -> bool {
-        self.stream.lock().unwrap().is_some()
-    }
-
     pub fn send(&self, v: &Value) -> bool {
         let mut g = self.stream.lock().unwrap();
         let Some(s) = g.as_mut() else { return false };

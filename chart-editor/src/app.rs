@@ -72,7 +72,6 @@ pub struct View {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Geo {
-    pub w: f64,
     pub h: f64,
     pub lane: (f64, f64),
     pub notes: (f64, f64),
@@ -382,7 +381,6 @@ pub struct App {
     pub hover: Option<Hit>,
     pub mouse: Option<(f64, f64)>,
     pub mouse_start: Option<(f64, f64)>,
-    pub status: String,
     pub error: Option<(String, Instant)>,
     pub next_cid: u64,
     cid_prefix: String,
@@ -461,7 +459,6 @@ impl App {
             hover: None,
             mouse: None,
             mouse_start: None,
-            status: String::new(),
             error: None,
             next_cid: 0,
             cid_prefix: format!("c{ms:x}-"),
@@ -483,7 +480,6 @@ impl App {
         };
         let notes_end = midi.map(|m| m.0).unwrap_or(spec.0);
         Geo {
-            w,
             h: v.h,
             lane: (0.0, LANE_W),
             notes: (LANE_W, notes_end),
