@@ -17,6 +17,7 @@
 		"escSelectsExit": true,
 		"devLevelSelect": true,
 		"editorTextDifficulty": true,
+		"noteRecorder": true,
 		"costumeDrawStick": true,
 		"decoIdMissing": true,
 		"jsonErrorPaths": true,

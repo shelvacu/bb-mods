@@ -9,6 +9,7 @@ loadFile("features/crank-window.lua")
 loadFile("features/editor-text-difficulty.lua")
 loadFile("features/esc-selects-exit.lua")
 loadFile("features/map-notes.lua")
+loadFile("features/note-recorder.lua")
 if mod.config.replay then
 	loadFile("replay/main.lua")
 end

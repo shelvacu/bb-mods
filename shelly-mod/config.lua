@@ -40,3 +40,4 @@ toggle("fastJson", "Fast JSON loading", "Parse JSON (levels, charts, save data) 
 
 imgui.SeparatorText("Editor")
 toggle("editorTextDifficulty", "Text variant difficulty", "A chart variant's difficulty can be free text (\"??\", \"EX\").")
+toggle("noteRecorder", "Note recorder", "A window in the editor that records notes as you play along with the song.")

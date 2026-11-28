@@ -30,6 +30,23 @@ SongSelect still printed the artist with `love.graphics.print`).
   the window when the pointer is over it), not `imgui.love.TextInput`, which
   skips this.
 
+## Drawing
+
+- In a state's fg draw the canvas is `shuv.canvas` under a scale transform
+  (`shuv.internal_scale`). Drawing into your own 600x360 canvas there needs
+  `love.graphics.push("all")`/`origin()` first, or it lands at 2x, mostly off
+  the canvas.
+
+## Editor
+
+- The editor's playtest runs in the Editor state itself (`editMode = false`,
+  `playLevel`/`stopLevel`). It ends on `back` (Esc) or `play` (P).
+- `play`'s onLoad multiplies `cs.level.bpm` by `cs.rateMod`, so during a play
+  `gm:msToBeat` is already in song beats at that rate.
+- `noteRecorder` test: a scratch mod that loads the Editor on the rig level
+  (as the variant picker does), calls `ShellyMod.noteRecorder.startRecording`
+  and sends keys with `xdotool key`/`keydown`/`keyup`; run with `NOBOT=1`.
+
 ## Main loop
 
 - `love.update` calls `cs:update(dt)` with `dt = min(d*60, 6)`, so `dt` is
