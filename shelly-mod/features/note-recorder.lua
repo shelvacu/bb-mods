@@ -14,6 +14,8 @@ for _, t in ipairs(HOLD_TYPES) do
 	TYPES[#TYPES + 1] = t
 	IS_HOLD[t] = true
 end
+-- what a long press of a point bind becomes
+local HOLD_OF = { block = "hold", mine = "mineHold" }
 
 local BEAT_SNAPS = { 0, 1, 2, 3, 4, 6, 8, 12, 16 }
 local ANGLE_SNAPS = { 0, 4, 8, 12, 16, 24, 32, 64 }
@@ -39,6 +41,8 @@ local function load()
 			}
 		end
 		settings.speed = tonumber(settings.speed) or 0.5
+		settings.longPress = settings.longPress ~= false
+		settings.holdThreshold = tonumber(settings.holdThreshold) or 0.5
 		settings.lookahead = settings.lookahead == true
 		settings.lookaheadBeats = tonumber(settings.lookaheadBeats) or 4
 		settings.lookaheadVolume = tonumber(settings.lookaheadVolume) or 1
@@ -114,13 +118,26 @@ local function startRecording(st)
 	st:playLevel()
 end
 
+-- A long-pressed point note only becomes a hold past the threshold.
+local function closeNote(note, beat)
+	note.endTime = math.max(beat, note.time)
+	note.angle2 = note.angle2 or note.angle
+	if note.autoHold then
+		if note.endTime - note.time >= load().holdThreshold then
+			note.type = note.autoHold
+		else
+			note.endTime, note.angle2 = nil, nil
+		end
+		note.autoHold = nil
+	end
+end
+
 local function finishRecording(st)
 	local r = rec
 	rec = nil
 	st.rateMod = r.prevRate
 	for _, n in pairs(r.open) do
-		n.endTime = math.max(n.lastTime, n.time)
-		n.angle2 = n.angle2 or n.angle
+		closeNote(n, n.lastTime)
 	end
 	if #r.notes == 0 then
 		return
@@ -162,7 +179,9 @@ local function updateRecording(st)
 		if ev.down then
 			local note = { type = ev.type, time = beat, angle = rec.unwrapped % 360 }
 			rec.notes[#rec.notes + 1] = note
-			if IS_HOLD[ev.type] then
+			local auto = load().longPress and HOLD_OF[ev.type]
+			if IS_HOLD[ev.type] or auto then
+				note.autoHold = auto or nil
 				note.startUnwrapped = rec.unwrapped
 				note.lastTime = beat
 				rec.open[ev.key] = note
@@ -172,8 +191,7 @@ local function updateRecording(st)
 			local note = rec.open[ev.key]
 			if note then
 				rec.open[ev.key] = nil
-				note.endTime = math.max(beat, note.time)
-				note.angle2 = note.angle + (rec.unwrapped - note.startUnwrapped)
+				closeNote(note, beat)
 			end
 		end
 	end
@@ -372,6 +390,13 @@ local function drawWindow(st)
 		listening = "new"
 	end
 	imgui.TextDisabled("Hold types last while the key is held.")
+	s.longPress = setting(helpers.InputBool("Long press makes a hold", s.longPress), s.longPress)
+	imgui.SetItemTooltip("Holding a block key past the threshold places a hold; a mine key, a mine hold.")
+	imgui.BeginDisabled(not s.longPress)
+	imgui.SetNextItemWidth(110)
+	s.holdThreshold = setting(math.max(helpers.InputFloat("Threshold (beats)", s.holdThreshold, 0.125), 0), s.holdThreshold)
+	imgui.SetItemTooltip("Song beats, so it scales with the recording speed. Compared before snapping.")
+	imgui.EndDisabled()
 
 	imgui.End()
 	if saveSoon and not imgui.IsAnyItemActive() then
@@ -422,9 +447,11 @@ local function drawRecording(st)
 		end
 	end
 	rec.flashes = keep
+	local threshold = load().holdThreshold
 	for _, n in pairs(rec.open) do
 		local pos = helpers.rotate(p:getDistance(), n.angle2 or n.angle, p.x, p.y)
-		love.graphics.setColor(1, 1, 1, 1)
+		local short = n.autoHold and n.lastTime - n.time < threshold
+		love.graphics.setColor(1, 1, 1, short and 0.3 or 1)
 		love.graphics.circle("fill", pos[1], pos[2], 4)
 	end
 	local text = string.format("REC %d  %.2fx", #rec.notes, st.rateMod)
