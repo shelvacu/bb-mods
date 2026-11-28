@@ -6,7 +6,7 @@ use crate::midi::Midi;
 use crate::render::{FLAG_PENDING, FLAG_TAP, MidiInst, NoteInst, SegInst, kind, split};
 use crate::settings::Settings;
 use crate::spectro::Spectrogram;
-use crate::timing::Timing;
+use crate::timing::{Timing, TimingEvent, retimed, timing_events};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -36,6 +36,8 @@ pub fn is_hold(ty: &str) -> bool {
 pub enum Tool {
     Select,
     Place(String),
+    /// drag the audio onto the beat grid; click adds a tempo change
+    Timing,
 }
 
 #[derive(Default)]
@@ -343,6 +345,9 @@ pub enum Drag {
     Pan { x: f64, y: f64 },
     Scrub { y: f64, moved: bool },
     Divider { which: u8, x: f64, w: f64 },
+    /// timing tool: the song time grabbed, and whether shift moves the offset
+    Retime { sec: f64, offset: bool, moved: bool },
+    MidiBox { b0: f64, k0: f64, b1: f64, k1: f64, add: bool },
 }
 
 pub struct App {
@@ -386,6 +391,21 @@ pub struct App {
     cid_prefix: String,
     pub last_seek_sent: Option<(f64, Instant)>,
     pub seek_dirty: bool,
+    pub preview: Option<crate::audio::Player>,
+    /// the user scrolled during a preview; restart it there once they stop
+    pub preview_seek: Option<Instant>,
+    ticks_key: (u64, u64, u64, String),
+    /// index into midi.notes of each midi_inst
+    pub midi_idx: Vec<u32>,
+    pub midi_sel: HashSet<u32>,
+    pub midi_sel_gen: u64,
+    /// tempo map shown while dragging with the timing tool
+    pub timing_preview: Option<Timing>,
+    /// (timing events before, after) of the running timing drag
+    pub retime_plan: Option<(Vec<TimingEvent>, Vec<TimingEvent>)>,
+    pub midi_maxlen: f64,
+    /// song times of tap-tempo taps
+    pub taps: Vec<f64>,
 }
 
 fn midi_color(track: u16) -> [f32; 3] {
@@ -464,6 +484,16 @@ impl App {
             cid_prefix: format!("c{ms:x}-"),
             last_seek_sent: None,
             seek_dirty: false,
+            preview: None,
+            preview_seek: None,
+            ticks_key: (u64::MAX, 0, 0, String::new()),
+            midi_idx: Vec::new(),
+            midi_sel: HashSet::new(),
+            midi_sel_gen: 0,
+            timing_preview: None,
+            retime_plan: None,
+            midi_maxlen: 0.0,
+            taps: Vec::new(),
         }
     }
 
@@ -493,7 +523,14 @@ impl App {
         }
     }
 
+    pub fn previewing(&self) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.playing())
+    }
+
     pub fn now_beat(&self) -> f64 {
+        if let Some(p) = self.preview.as_ref().filter(|p| p.playing()) {
+            return self.timing.sec_to_beat(p.position());
+        }
         if self.play.playing {
             let dt = self.play.at.map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0).min(0.1);
             self.play.beat + dt * self.play.bpm / 60.0
@@ -552,12 +589,13 @@ impl App {
 
     fn rebuild_midi(&mut self) {
         self.midi_inst.clear();
+        self.midi_idx.clear();
         self.midi_beats.clear();
         self.midi_onsets.clear();
         let Some(m) = &self.midi else { return };
         let ls = self.settings.levels.get(&self.doc.snap.path).cloned().unwrap_or_default();
         let off = ls.midi_offset_ms / 1000.0;
-        for n in &m.notes {
+        for (ni, n) in m.notes.iter().enumerate() {
             if ls.hidden_tracks.contains(&(n.track as usize)) {
                 continue;
             }
@@ -568,7 +606,9 @@ impl App {
             let a = 0.35 + 0.65 * n.vel as f32 / 127.0;
             self.midi_inst.push(MidiInst { bhi, blo, len: (b1 - b0) as f32, key: n.key as f32, color: [c[0], c[1], c[2], a] });
             self.midi_beats.push(b0);
+            self.midi_idx.push(ni as u32);
         }
+        self.midi_maxlen = self.midi_inst.iter().map(|m| m.len as f64).fold(0.0, f64::max);
         let mut on = self.midi_beats.clone();
         on.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
         self.midi_onsets = on;
@@ -901,7 +941,13 @@ impl App {
                 self.seek_dirty = true;
             }
         }
-        if self.play.playing && self.settings.follow_play {
+        if self.previewing() && self.settings.follow_play && self.preview_seek.is_none() {
+            let b = self.now_beat();
+            let v = &mut self.view;
+            v.beat = b;
+            v.target_beat = b;
+            moving = true;
+        } else if self.play.playing && self.settings.follow_play {
             let b = {
                 let dt = self.play.at.map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0).min(0.1);
                 self.play.beat + dt * self.play.bpm / 60.0
@@ -928,7 +974,7 @@ impl App {
         } else {
             v.ac = v.target_ac;
         }
-        moving || self.play.playing
+        moving || self.play.playing || self.previewing() || self.preview_seek.is_some()
     }
 
     pub fn level_settings_mut(&mut self) -> &mut crate::settings::LevelSettings {
@@ -999,4 +1045,421 @@ pub fn type_counts(app: &App) -> HashMap<String, usize> {
         }
     }
     m
+}
+
+impl App {
+    // preview -----------------------------------------------------------------
+
+    pub fn preview_toggle(&mut self) {
+        if self.previewing() {
+            self.preview_stop();
+        } else {
+            let b = self.view.target_beat;
+            self.preview_from(b);
+        }
+    }
+
+    pub fn preview_stop(&mut self) {
+        if !self.previewing() {
+            return;
+        }
+        let b = self.now_beat();
+        if let Some(p) = self.preview.as_mut() {
+            p.stop();
+        }
+        self.view.target_beat = b;
+        self.view.beat = b;
+        self.seek_dirty = true;
+        self.preview_seek = None;
+    }
+
+    pub fn preview_from(&mut self, beat: f64) {
+        let Some(path) = self.doc.snap.song_path.clone() else {
+            self.flash_error("the level has no song");
+            return;
+        };
+        if self.play.playing {
+            self.send(json!({"t": "stop"}));
+        }
+        if self.preview.is_none() {
+            match crate::audio::Player::new() {
+                Ok(p) => self.preview = Some(p),
+                Err(e) => {
+                    self.flash_error(format!("audio: {e}"));
+                    return;
+                }
+            }
+        }
+        self.update_ticks(true);
+        let sec = self.timing.beat_to_sec(beat);
+        let rate = self.settings.playtest_rate;
+        let p = self.preview.as_mut().unwrap();
+        p.play(&path, sec, rate);
+        self.preview_seek = None;
+    }
+
+    /// Hitsound times, rebuilt when what they come from changed.
+    pub fn update_ticks(&mut self, force: bool) {
+        let Some(p) = &self.preview else { return };
+        let off = self.settings.levels.get(&self.doc.snap.path).map(|l| l.midi_offset_ms).unwrap_or(0.0);
+        let key = (self.doc.version, self.midi_gen, off.to_bits(), self.settings.ticks.clone());
+        p.set_mix(crate::audio::Mix { music: self.settings.music_volume, ticks: self.settings.tick_volume });
+        if key == self.ticks_key && !force {
+            return;
+        }
+        self.ticks_key = key;
+        let mode = self.settings.ticks.as_str();
+        let mut v: Vec<f64> = Vec::new();
+        if mode == "notes" || mode == "both" {
+            for e in &self.doc.events {
+                let ty = e.ty();
+                if self.schema.is_chart(ty) || TOOLS.iter().any(|t| t.0 == ty) {
+                    v.push(self.timing.beat_to_sec(e.time()));
+                }
+            }
+        }
+        if (mode == "midi" || mode == "both")
+            && let Some(m) = &self.midi
+        {
+            let ls = self.settings.levels.get(&self.doc.snap.path).cloned().unwrap_or_default();
+            for n in &m.notes {
+                if !ls.hidden_tracks.contains(&(n.track as usize)) {
+                    v.push(n.start + off / 1000.0);
+                }
+            }
+        }
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 0.004);
+        p.set_ticks(std::sync::Arc::new(v));
+    }
+
+    // MIDI selection and conversion -------------------------------------------
+
+    /// (column x, lowest key shown, key width)
+    pub fn midi_layout(&self) -> Option<(f64, f64, f64)> {
+        let (x0, x1) = self.geo().midi?;
+        let m = self.midi.as_ref()?;
+        let (k0, k1) = (m.min_key as f64 - 1.0, m.max_key as f64 + 2.0);
+        Some((x0, k0, (x1 - x0) / (k1 - k0)))
+    }
+
+    pub fn midi_hit(&self, x: f64, y: f64) -> Option<u32> {
+        let (mx, k0, kw) = self.midi_layout()?;
+        let g = self.geo();
+        let key = (k0 + (x - mx) / kw).floor() as f32;
+        let tol = 3.0 / g.ppb;
+        let b = g.beat_at(y);
+        let (a, n) = range(&self.midi_beats, b - self.midi_maxlen - tol, b + tol);
+        (a..a + n)
+            .filter(|&i| {
+                let m = &self.midi_inst[i];
+                let b0 = self.midi_beats[i];
+                m.key == key && b0 - tol <= b && b <= b0 + (m.len as f64).max(1.0 / g.ppb) + tol
+            })
+            .min_by(|&i, &j| (self.midi_beats[i] - b).abs().total_cmp(&(self.midi_beats[j] - b).abs()))
+            .map(|i| self.midi_idx[i])
+    }
+
+    pub fn midi_box(&self, b0: f64, k0: f64, b1: f64, k1: f64) -> HashSet<u32> {
+        let (blo, bhi) = (b0.min(b1), b0.max(b1));
+        let (klo, khi) = (k0.min(k1).floor(), k0.max(k1).floor());
+        let (a, n) = range(&self.midi_beats, blo, bhi);
+        (a..a + n)
+            .filter(|&i| {
+                let k = self.midi_inst[i].key as f64;
+                k >= klo && k <= khi
+            })
+            .map(|i| self.midi_idx[i])
+            .collect()
+    }
+
+    pub fn set_midi_selection(&mut self, s: HashSet<u32>) {
+        if s != self.midi_sel {
+            self.midi_sel = s;
+            self.midi_sel_gen += 1;
+        }
+    }
+
+    /// Chart notes from the selected MIDI notes, per settings.midi_convert.
+    pub fn midi_convert(&mut self) {
+        let Some(m) = &self.midi else { return };
+        let c = self.settings.midi_convert.clone();
+        let off = self.settings.levels.get(&self.doc.snap.path).map(|l| l.midi_offset_ms).unwrap_or(0.0) / 1000.0;
+        // (start beat, end beat, key)
+        let mut notes: Vec<(f64, f64, u8)> = self
+            .midi_sel
+            .iter()
+            .filter_map(|&i| m.notes.get(i as usize))
+            .map(|n| (self.timing.sec_to_beat(n.start + off), self.timing.sec_to_beat(n.end + off), n.key))
+            .collect();
+        if notes.is_empty() {
+            return;
+        }
+        notes.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.2.cmp(&a.2)));
+        let min_key = notes.iter().map(|n| n.2).min().unwrap() as f64;
+        // group chords: same onset (after snapping, if snapping)
+        let snap = |app: &App, b: f64| if c.snap_beat { app.snap_beat(b, false) } else { b };
+        let mut groups: Vec<Vec<(f64, f64, u8)>> = Vec::new();
+        for n in notes {
+            let s = snap(self, n.0);
+            match groups.last_mut() {
+                Some(g) if (snap(self, g[0].0) - s).abs() < 1e-6 => g.push(n),
+                _ => groups.push(vec![n]),
+            }
+        }
+        let mut ops = Vec::new();
+        let mut ids = HashSet::new();
+        let mut angle = c.base;
+        let mut prev_key: Option<f64> = None;
+        for g in groups {
+            let picked: Vec<(f64, f64, u8)> = match c.chords.as_str() {
+                "highest" => vec![g[0]],
+                "lowest" => vec![*g.last().unwrap()],
+                _ => g.clone(),
+            };
+            let lead = picked[0].2 as f64;
+            match c.angle_mode.as_str() {
+                "pitch" => angle = c.base + (lead - min_key) * c.degrees,
+                "step" => {
+                    if prev_key.is_some() {
+                        angle += c.degrees;
+                    }
+                }
+                "contour" => {
+                    if let Some(p) = prev_key {
+                        angle += c.degrees * (lead - p).signum();
+                    }
+                }
+                _ => angle = c.base,
+            }
+            prev_key = Some(lead);
+            for (j, n) in picked.iter().enumerate() {
+                let a = match c.angle_mode.as_str() {
+                    "pitch" => c.base + (n.2 as f64 - min_key) * c.degrees,
+                    _ => angle + j as f64 * c.degrees,
+                };
+                let a = if c.snap_angle { self.snap_angle(a, false) } else { a };
+                let t = round(snap(self, n.0));
+                let end = snap(self, n.1);
+                let long = c.holds && n.1 - n.0 >= c.hold_min && end > t;
+                let ty = match (long, c.ty.as_str()) {
+                    (true, "mine") => "mineHold".to_string(),
+                    (true, _) => "hold".to_string(),
+                    (false, t) => t.to_string(),
+                };
+                let mut e = self.new_event(&ty, t, a.rem_euclid(360.0));
+                if long {
+                    e.obj.insert("duration".into(), json!(round(end - t)));
+                    e.obj.insert("angle2".into(), json!(round(a.rem_euclid(360.0))));
+                }
+                ids.insert(e.id.clone());
+                ops.push(Op::Add(e));
+            }
+        }
+        let n = ops.len();
+        if self.edit(&format!("{n} notes from MIDI"), ops) {
+            self.set_midi_selection(HashSet::new());
+            self.set_selection(ids, false);
+        }
+    }
+
+    // timing ------------------------------------------------------------------
+
+    /// Retimes so that song time `sec` falls on `beat`: by changing the tempo
+    /// before it, or (offset) by moving the whole song.
+    pub fn retime_preview(&mut self, sec: f64, beat: f64, offset: bool) {
+        let evs = timing_events(&self.doc);
+        if !evs.iter().any(|e| e.is_play) {
+            self.flash_error("the level has no play event to time");
+            return;
+        }
+        let old = Timing::from_events(&evs);
+        let pts = old.points();
+        // the timing point before the grabbed time
+        let i = (0..evs.len()).rev().find(|&k| pts[k].sec < sec - 1e-4);
+        let keep = self.settings.keep_audio;
+        let new = match i {
+            Some(i) if !offset && beat > evs[i].beat + 1e-6 => {
+                let bpm = ((beat - evs[i].beat) * 60.0 / (sec - pts[i].sec)).clamp(5.0, 3000.0);
+                retimed(&evs, i, keep, |e| e.bpm = round(bpm))
+            }
+            _ => {
+                let p0 = &evs[0];
+                let off = sec - (beat - p0.beat) * 60.0 / p0.bpm;
+                retimed(&evs, 0, keep, |e| e.offset = round(off))
+            }
+        };
+        self.timing_preview = Some(Timing::from_events(&new));
+        self.retime_plan = Some((evs, new));
+    }
+
+    pub fn retime_apply(&mut self) {
+        self.timing_preview = None;
+        let Some((old_evs, new_evs)) = self.retime_plan.take() else { return };
+        let ops = self.retime_ops(&old_evs, &new_evs);
+        self.edit("Retime", ops);
+    }
+
+    fn retime_ops(&self, old_evs: &[TimingEvent], new_evs: &[TimingEvent]) -> Vec<Op> {
+        let old = Timing::from_events(old_evs);
+        let new = Timing::from_events(new_evs);
+        let mut ops = Vec::new();
+        let mut changed_from = f64::INFINITY;
+        for (o, n) in old_evs.iter().zip(new_evs) {
+            let mut set = Map::new();
+            if o.bpm != n.bpm {
+                set.insert("bpm".into(), json!(n.bpm));
+            }
+            if o.offset != n.offset {
+                set.insert("offset".into(), json!(n.offset));
+            }
+            if o.beat != n.beat {
+                set.insert("time".into(), json!(n.beat));
+            }
+            if !set.is_empty() {
+                changed_from = changed_from.min(if n.is_play { f64::NEG_INFINITY } else { o.beat });
+                ops.push(Op::Set { id: n.id.clone(), set, unset: Vec::new() });
+            }
+        }
+        if !self.settings.keep_audio || ops.is_empty() {
+            return ops;
+        }
+        let play_beat = old_evs.iter().find(|e| e.is_play).map(|e| e.beat).unwrap_or(0.0);
+        let pivot = changed_from.max(play_beat);
+        let timing_ids: HashSet<&str> = old_evs.iter().map(|e| e.id.as_str()).collect();
+        let remap = |b: f64| round(new.sec_to_beat(old.beat_to_sec(b)));
+        for e in &self.doc.events {
+            let t = e.time();
+            if t <= pivot || timing_ids.contains(e.id.as_str()) {
+                continue;
+            }
+            let mut set = Map::new();
+            let nt = remap(t);
+            if nt != t {
+                set.insert("time".into(), json!(nt));
+            }
+            if let Some(d) = e.num("duration").filter(|d| *d > 0.0) {
+                let nd = round(remap(t + d) - nt);
+                if nd != d {
+                    set.insert("duration".into(), json!(nd));
+                }
+            }
+            if !set.is_empty() {
+                ops.push(Op::Set { id: e.id.clone(), set, unset: Vec::new() });
+            }
+        }
+        ops
+    }
+
+    /// A tempo change at `beat` that changes nothing yet, for dragging after it.
+    pub fn add_tempo_point(&mut self, beat: f64) {
+        let evs = timing_events(&self.doc);
+        if evs.iter().any(|e| (e.beat - beat).abs() < 1e-6) {
+            return;
+        }
+        let bpm = round(self.timing.bpm_at(beat));
+        let mut e = self.new_event("setBPM", beat, 0.0);
+        e.obj.insert("bpm".into(), json!(bpm));
+        let id = e.id.clone();
+        if self.edit("Add tempo change", vec![Op::Add(e)]) {
+            self.set_selection(HashSet::from([id]), true);
+        }
+    }
+
+    pub fn tap(&mut self) {
+        let Some(p) = self.preview.as_ref().filter(|p| p.playing()) else {
+            self.flash_error("start the preview (space) to tap a tempo");
+            return;
+        };
+        let s = p.position();
+        if self.taps.last().is_some_and(|l| s - l > 2.5 || s <= *l) {
+            self.taps.clear();
+        }
+        self.taps.push(s);
+    }
+
+    /// (bpm, taps) from a least-squares fit of the taps
+    pub fn tap_bpm(&self) -> Option<(f64, usize)> {
+        let n = self.taps.len();
+        if n < 4 {
+            return None;
+        }
+        let mx = (n - 1) as f64 / 2.0;
+        let my = self.taps.iter().sum::<f64>() / n as f64;
+        let (mut sxy, mut sxx) = (0.0, 0.0);
+        for (i, t) in self.taps.iter().enumerate() {
+            sxy += (i as f64 - mx) * (t - my);
+            sxx += (i as f64 - mx).powi(2);
+        }
+        let spb = sxy / sxx;
+        (spb > 0.0).then(|| (60.0 / spb, n))
+    }
+
+    /// Gives the tempo segment the taps started in the tapped tempo.
+    pub fn tap_apply(&mut self) {
+        let Some((bpm, _)) = self.tap_bpm() else { return };
+        let evs = timing_events(&self.doc);
+        let old = Timing::from_events(&evs);
+        let first = self.taps[0];
+        let Some(i) = (0..evs.len()).rev().find(|&k| old.points()[k].sec <= first) else { return };
+        let new = retimed(&evs, i, self.settings.keep_audio, |e| e.bpm = (bpm * 100.0).round() / 100.0);
+        let ops = self.retime_ops(&evs, &new);
+        self.taps.clear();
+        self.edit("Tap tempo", ops);
+    }
+
+    // bookmarks -----------------------------------------------------------
+
+    /// (beat, name, id, color) sorted by beat
+    pub fn bookmarks(&self) -> Vec<(f64, String, String, [f32; 3])> {
+        let mut v: Vec<_> = self
+            .doc
+            .events
+            .iter()
+            .filter(|e| e.ty() == "bookmark")
+            .map(|e| {
+                let name = e.obj.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let c = |k: &str| e.num(k).unwrap_or(0.0) as f32 / 255.0;
+                let mut col = [c("r"), c("g"), c("b")];
+                if col == [0.0, 0.0, 0.0] {
+                    col = [1.0, 0.8, 0.3];
+                }
+                (e.time(), name, e.id.clone(), col)
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    }
+
+    pub fn add_bookmark(&mut self) {
+        let beat = self.snap_beat(self.view.target_beat, false);
+        let n = self.bookmarks().len() + 1;
+        let mut e = self.new_event("bookmark", beat, 0.0);
+        e.obj.insert("name".into(), json!(format!("Section {n}")));
+        let id = e.id.clone();
+        if self.edit("Add bookmark", vec![Op::Add(e)]) {
+            self.set_selection(HashSet::from([id]), true);
+        }
+    }
+
+    pub fn jump_bookmark(&mut self, forward: bool) {
+        let at = self.view.target_beat;
+        let bms = self.bookmarks();
+        let target = if forward {
+            bms.iter().find(|b| b.0 > at + 1e-6).map(|b| b.0)
+        } else {
+            bms.iter().rev().find(|b| b.0 < at - 1e-6).map(|b| b.0)
+        };
+        if let Some(b) = target {
+            self.jump_to(b);
+        }
+    }
+
+    /// Moves the cursor, and the preview with it.
+    pub fn jump_to(&mut self, beat: f64) {
+        self.scroll_to(beat);
+        if self.previewing() {
+            self.preview_from(beat);
+        }
+    }
 }

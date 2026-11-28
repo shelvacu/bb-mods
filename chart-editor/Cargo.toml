@@ -14,6 +14,7 @@ opt-level = 3
 
 [dependencies]
 async-channel = "2.5.0"
+cpal = "0.18.2"
 dirs = "7.0.0"
 
 glow = "0.18.0"

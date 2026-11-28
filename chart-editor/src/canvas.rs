@@ -41,6 +41,7 @@ pub struct Canvas {
     pub area: gtk::GLArea,
     renderer: RefCell<Option<Renderer>>,
     uploaded: Cell<(u64, u64, u64)>,
+    midi_sel_up: Cell<(u64, u64)>,
     ticking: Cell<bool>,
     last_tick: Cell<Option<i64>>,
     /// (since, frames, fps, worst cpu ms this period, shown worst ms)
@@ -85,6 +86,7 @@ impl Canvas {
             area,
             renderer: RefCell::new(None),
             uploaded: Cell::new((u64::MAX, u64::MAX, u64::MAX)),
+            midi_sel_up: Cell::new((u64::MAX, u64::MAX)),
             ticking: Cell::new(false),
             last_tick: Cell::new(None),
             frames: RefCell::new((Instant::now(), 0, 0.0, 0.0, 0.0)),
@@ -142,6 +144,13 @@ impl Canvas {
             c.last_tick.set(Some(t));
             let more = {
                 let mut ap = app.borrow_mut();
+                if ap.preview_seek.is_some_and(|t| t.elapsed().as_millis() > 150) {
+                    let b = ap.view.target_beat;
+                    ap.preview_from(b);
+                }
+                if ap.previewing() {
+                    ap.update_ticks(false);
+                }
                 let m = ap.animate(dt);
                 tick_drag(&mut ap);
                 m || matches!(ap.drag, Drag::Box { .. } | Drag::Move { .. })
@@ -207,6 +216,17 @@ impl Canvas {
                 })
                 .collect();
             r.upload_midi(MidiSlot::Guides, &guides);
+        }
+        if midi || self.midi_sel_up.get() != (ap.midi_sel_gen, ap.midi_built.0) {
+            self.midi_sel_up.set((ap.midi_sel_gen, ap.midi_built.0));
+            let sel: Vec<MidiInst> = ap
+                .midi_inst
+                .iter()
+                .zip(&ap.midi_idx)
+                .filter(|(_, i)| ap.midi_sel.contains(i))
+                .map(|(m, _)| MidiInst { color: [1.0, 1.0, 1.0, 0.95], ..*m })
+                .collect();
+            r.upload_midi(MidiSlot::Sel, &sel);
         }
         let ghost = ap.ghost.as_ref().map(|e| app::build(std::iter::once((u32::MAX, e)), &ap.schema, 0.0));
         if let Some(g) = &ghost {
@@ -356,6 +376,9 @@ impl Canvas {
             let (_, z) = range(&ap.midi_beats, blo - maxlen, bhi + 1.0);
             let _ = midi_count;
             r.draw_midi(MidiSlot::Notes, a, z, m.0 as f32, k0 as f32, ((m.1 - m.0) / (k1 - k0)) as f32);
+            if !ap.midi_sel.is_empty() {
+                r.draw_midi(MidiSlot::Sel, 0, usize::MAX, m.0 as f32, k0 as f32, ((m.1 - m.0) / (k1 - k0)) as f32);
+            }
         }
 
         // notes column
@@ -429,8 +452,45 @@ impl Canvas {
                 rects.push(rect(x, y, w, hh, rgba(0.5, 0.7, 1.0, 0.8)));
             }
         }
+        if let (Drag::MidiBox { b0, k0, b1, k1, .. }, Some((mx, mk0, kw))) = (&ap.drag, ap.midi_layout()) {
+            let (x0, x1) = (mx + (k0.min(*k1).floor() - mk0) * kw, mx + (k0.max(*k1).floor() + 1.0 - mk0) * kw);
+            let (y0, y1) = (g.y(b0.max(*b1)), g.y(b0.min(*b1)));
+            rects.push(rect(x0, y0, x1 - x0, y1 - y0, rgba(1.0, 1.0, 1.0, 0.10)));
+            for (x, y, w, hh) in [(x0, y0, x1 - x0, 1.0), (x0, y1, x1 - x0, 1.0), (x0, y0, 1.0, y1 - y0), (x1, y0, 1.0, y1 - y0)] {
+                rects.push(rect(x, y, w, hh, rgba(1.0, 1.0, 1.0, 0.7)));
+            }
+        }
+        let x_cols_end = g.midi.map(|m| m.1).unwrap_or(g.notes.1);
+        let mut bm_labels: Vec<(String, f64, [f32; 3])> = Vec::new();
+        for (b, name, _, col) in ap.bookmarks() {
+            if b < blo - 1.0 || b > bhi + 1.0 {
+                continue;
+            }
+            let y = g.y(b).round();
+            rects.push(rect(g.lane.0, y - 1.0, x_cols_end - g.lane.0, 2.0, rgba(col[0], col[1], col[2], 0.8)));
+            bm_labels.push((name, y, col));
+        }
+        let shown_timing = ap.timing_preview.as_ref().unwrap_or(&ap.timing);
+        let mut tp_labels: Vec<(String, f64)> = Vec::new();
+        for (i, p) in shown_timing.points().iter().enumerate() {
+            if p.beat < blo - 1.0 || p.beat > bhi + 1.0 {
+                continue;
+            }
+            let y = g.y(p.beat).round();
+            rects.push(rect(g.spec.0, y, g.spec.1 - g.spec.0, 1.0, rgba(0.3, 1.0, 0.9, 0.9)));
+            let label = if i == 0 { format!("{} bpm @ {:.3}s", fmt_beat((p.bpm * 1000.0).round() / 1000.0), p.sec) } else { format!("{} bpm", fmt_beat((p.bpm * 1000.0).round() / 1000.0)) };
+            tp_labels.push((label, y));
+        }
+        if ap.tool == Tool::Timing
+            && let Some((mx, my)) = ap.mouse
+            && (mx >= g.notes.0 && mx < g.notes.1 || mx >= g.spec.0)
+        {
+            rects.push(rect(g.notes.0, my.round(), g.spec.1 - g.notes.0, 1.0, rgba(0.3, 1.0, 0.9, 0.5)));
+        }
         // cursor / playhead
-        let (cr, cg, cb) = if ap.play.playing {
+        let (cr, cg, cb) = if ap.previewing() {
+            (0.45, 0.75, 1.0)
+        } else if ap.play.playing {
             if ap.play.rec { (1.0, 0.3, 0.3) } else { (0.4, 1.0, 0.5) }
         } else {
             (1.0, 0.8, 0.3)
@@ -487,6 +547,22 @@ impl Canvas {
         r.draw_text(&spec_title, g.spec.0 as f32 + 4.0, 3.0, 0.0, dimtext);
         r.clip(None);
         r.draw_text("ev", ((g.lane.0 + g.lane.1) / 2.0) as f32, 3.0, 0.5, dimtext);
+        r.clip(Some((g.lane.0 as f32, HEADER_H as f32, (x_cols_end - g.lane.0) as f32, h as f32)));
+        for (name, y, col) in &bm_labels {
+            r.draw_text(name, g.notes.1 as f32 - 6.0, *y as f32 - 17.0, 1.0, [col[0], col[1], col[2], 1.0]);
+        }
+        r.clip(Some((g.spec.0 as f32, HEADER_H as f32, (g.spec.1 - g.spec.0) as f32, h as f32)));
+        for (s, y) in &tp_labels {
+            r.draw_text(s, g.spec.1 as f32 - 6.0, *y as f32 - 16.0, 1.0, [0.3, 1.0, 0.9, 1.0]);
+        }
+        r.clip(None);
+        if !ap.taps.is_empty() {
+            let msg = match ap.tap_bpm() {
+                Some((bpm, n)) => format!("tap tempo: {bpm:.2} bpm from {n} taps; enter applies it here"),
+                None => format!("tap tempo: {} taps, keep going", ap.taps.len()),
+            };
+            r.draw_text(&msg, ((g.notes.0 + g.notes.1) / 2.0) as f32, HEADER_H as f32 + 24.0, 0.5, [0.3, 1.0, 0.9, 1.0]);
+        }
 
         // cursor beat label
         let cb_label = format!("{}  {}", fmt_beat((ap.now_beat() * 1000.0).round() / 1000.0), fmt_time(ap.timing.beat_to_sec(ap.now_beat())));
@@ -760,6 +836,9 @@ fn on_motion(ap: &mut app::App, x: f64, y: f64, state: gdk::ModifierType) -> boo
             ap.view.target_ac -= dx / ap.view.ppd;
             ap.view.ac = ap.view.target_ac;
             ap.seek_dirty = true;
+            if ap.previewing() && dy != 0.0 {
+                ap.preview_seek = Some(Instant::now());
+            }
             ap.drag = Drag::Pan { x, y };
             false
         }
@@ -771,10 +850,30 @@ fn on_motion(ap: &mut app::App, x: f64, y: f64, state: gdk::ModifierType) -> boo
                 ap.view.target_beat += dy / ap.view.ppb;
                 ap.view.beat = ap.view.target_beat;
                 ap.seek_dirty = true;
+                if ap.previewing() || ap.preview_seek.is_some() {
+                    ap.preview_seek = Some(Instant::now());
+                }
                 ap.drag = Drag::Scrub { y, moved };
             } else {
                 ap.drag = Drag::Scrub { y: ly, moved };
             }
+            false
+        }
+        Drag::Retime { sec, offset, moved } => {
+            let moved = moved || ap.mouse_start.is_some_and(|s| (s.1 - y).abs() > 3.0);
+            if moved {
+                let b = ap.snap_beat(g.beat_at(y), fr);
+                ap.retime_preview(sec, b, offset);
+            }
+            ap.drag = Drag::Retime { sec, offset, moved };
+            false
+        }
+        Drag::MidiBox { b0, k0, add, .. } => {
+            let (b1, k1) = match ap.midi_layout() {
+                Some((mx, mk0, kw)) => (g.beat_at(y), mk0 + (x - mx) / kw),
+                None => (b0, k0),
+            };
+            ap.drag = Drag::MidiBox { b0, k0, b1, k1, add };
             false
         }
         Drag::Divider { which, x: sx, w } => {
@@ -836,6 +935,39 @@ fn on_press(ap: &mut app::App, button: u32, x: f64, y: f64, state: gdk::Modifier
     }
     let in_notes = x >= g.notes.0 && x < g.notes.1;
     let in_lane = x >= g.lane.0 && x < g.lane.1;
+    let in_spec = x >= g.spec.0;
+    if ap.tool == Tool::Timing && button == 1 && (in_notes || in_spec) {
+        let sec = ap.timing.beat_to_sec(g.beat_at(y));
+        ap.drag = Drag::Retime { sec, offset: shift, moved: false };
+        return;
+    }
+    if let Some((mx, k0, kw)) = ap.midi_layout()
+        && g.midi.is_some_and(|m| x >= m.0 && x < m.1)
+        && button == 1
+    {
+        match ap.midi_hit(x, y) {
+            Some(i) => {
+                let mut s = ap.midi_sel.clone();
+                if ctrl {
+                    if !s.remove(&i) {
+                        s.insert(i);
+                    }
+                } else if shift {
+                    s.insert(i);
+                } else {
+                    s = HashSet::from([i]);
+                }
+                ap.set_selection(HashSet::new(), true);
+                ap.set_midi_selection(s);
+            }
+            None => {
+                let k = k0 + (x - mx) / kw;
+                let b = g.beat_at(y);
+                ap.drag = Drag::MidiBox { b0: b, k0: k, b1: b, k1: k, add: ctrl || shift };
+            }
+        }
+        return;
+    }
     if !in_notes && !in_lane {
         if button == 1 {
             ap.drag = Drag::Scrub { y, moved: false };
@@ -935,7 +1067,30 @@ fn on_release(ap: &mut app::App, x: f64, y: f64, _state: gdk::ModifierType) {
         }
         Drag::Scrub { moved: false, .. } => {
             let b = ap.snap_beat(g.beat_at(y), false);
-            ap.scroll_to(b);
+            ap.jump_to(b);
+        }
+        Drag::Retime { moved: true, .. } => ap.retime_apply(),
+        Drag::Retime { moved: false, .. } => {
+            ap.timing_preview = None;
+            ap.retime_plan = None;
+            let b = ap.snap_beat(g.beat_at(y), false);
+            ap.add_tempo_point(b);
+        }
+        Drag::MidiBox { b0, k0, b1, k1, add } => {
+            if (g.y(b0) - g.y(b1)).abs() < 4.0 && ap.mouse_start.is_some_and(|s| (s.0 - x).abs() < 4.0) {
+                if !add {
+                    ap.set_midi_selection(HashSet::new());
+                }
+                let b = ap.snap_beat(b0, false);
+                ap.jump_to(b);
+            } else {
+                let mut s = ap.midi_box(b0, k0, b1, k1);
+                if add {
+                    s.extend(ap.midi_sel.iter().copied());
+                }
+                ap.set_selection(HashSet::new(), true);
+                ap.set_midi_selection(s);
+            }
         }
         Drag::Divider { .. } => ap.settings.save(),
         _ => {}
@@ -980,6 +1135,10 @@ fn on_scroll(ap: &mut app::App, dx: f64, dy: f64, wheel: bool, state: gdk::Modif
     if !ctrl && !alt && !shift && dy != 0.0 {
         ap.view.zoom_anchor = None;
         let px = if wheel { -dy * 80.0 } else { -dy };
+        if ap.previewing() || ap.preview_seek.is_some() {
+            ap.preview_seek = Some(Instant::now());
+            ap.view.target_beat = ap.view.beat;
+        }
         ap.view.target_beat += px / ap.view.ppb;
         if !wheel {
             ap.view.beat = ap.view.target_beat;
@@ -1012,7 +1171,11 @@ fn on_key(ap: &mut app::App, key: gdk::Key, state: gdk::ModifierType) -> bool {
     let step = if shift { 1.0 } else { ap.beat_step() };
     match key {
         Key::Escape => {
-            if ap.play.playing {
+            if ap.previewing() {
+                ap.preview_stop();
+            } else if !ap.taps.is_empty() {
+                ap.taps.clear();
+            } else if ap.play.playing {
                 ap.send(json!({"t": "stop"}));
             } else if ap.tool != Tool::Select {
                 ap.tool = Tool::Select;
@@ -1022,26 +1185,36 @@ fn on_key(ap: &mut app::App, key: gdk::Key, state: gdk::ModifierType) -> bool {
             }
         }
         Key::Delete | Key::BackSpace => ap.delete_selection(),
-        Key::space | Key::p => playtest(ap),
+        Key::space => ap.preview_toggle(),
+        Key::p => playtest(ap),
         Key::r => record(ap),
+        Key::b => ap.add_bookmark(),
+        Key::bracketleft => ap.jump_bookmark(false),
+        Key::bracketright => ap.jump_bookmark(true),
+        Key::t => ap.tap(),
+        Key::Return | Key::KP_Enter if !ap.taps.is_empty() => ap.tap_apply(),
+        Key::_0 => {
+            ap.tool = Tool::Timing;
+            ap.ghost = None;
+        }
         Key::v => {
             ap.tool = Tool::Select;
             ap.ghost = None;
         }
         Key::x | Key::m => ap.mirror_selection(),
         Key::f => ap.settings.follow_play = !ap.settings.follow_play,
-        Key::Home => ap.scroll_to(0.0),
+        Key::Home => ap.jump_to(0.0),
         Key::End => {
             let last = ap.doc.events.iter().map(Event::time).fold(0.0, f64::max);
-            ap.scroll_to(last);
+            ap.jump_to(last);
         }
         Key::Page_Up => {
             let b = ap.view.target_beat + ap.view.h * 0.8 / ap.view.ppb;
-            ap.scroll_to(b);
+            ap.jump_to(b);
         }
         Key::Page_Down => {
             let b = ap.view.target_beat - ap.view.h * 0.8 / ap.view.ppb;
-            ap.scroll_to(b);
+            ap.jump_to(b);
         }
         Key::Up | Key::Down => {
             let d = if key == Key::Up { step } else { -step };
@@ -1078,6 +1251,7 @@ fn on_key(ap: &mut app::App, key: gdk::Key, state: gdk::ModifierType) -> bool {
 }
 
 pub fn playtest(ap: &mut app::App) {
+    ap.preview_stop();
     if ap.play.playing {
         ap.send(json!({"t": "stop"}));
         return;
@@ -1090,6 +1264,7 @@ pub fn playtest(ap: &mut app::App) {
 }
 
 pub fn record(ap: &mut app::App) {
+    ap.preview_stop();
     if ap.play.playing {
         ap.send(json!({"t": "stop"}));
         return;
@@ -1102,7 +1277,7 @@ pub fn record(ap: &mut app::App) {
 
 fn draw_spec(r: &mut Renderer, ap: &app::App, sp: &crate::spectro::Spectrogram, g: &app::Geo) {
     let (blo, bhi) = g.beats();
-    let t = &ap.timing;
+    let t = ap.timing_preview.as_ref().unwrap_or(&ap.timing);
     let (s0, s1) = (t.beat_to_sec(blo), t.beat_to_sec(bhi));
     let fs = sp.meta.frame_sec();
     // seconds per pixel, at the current tempo

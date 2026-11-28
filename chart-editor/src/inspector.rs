@@ -23,6 +23,9 @@ pub struct Inspector {
     pub poke: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
+/// pseudo key for a bookmark's r, g and b
+const RGB: &str = "\u{0}rgb";
+
 const BEAT_SNAPS: &[u32] = &[0, 1, 2, 3, 4, 6, 8, 12, 16];
 const ANGLE_SNAPS: &[u32] = &[0, 4, 8, 12, 16, 24, 32, 64];
 
@@ -42,7 +45,11 @@ Keys
   1-9: place block, side, inverse, mine, hold,
        mine hold, trace, bounce, extra tap
   v / esc: select tool
-  space / p: playtest here · r: record here
+  space: preview here with hitsounds
+  p: playtest in the game · r: record here
+  b: bookmark here · [ / ]: previous / next bookmark
+  0: timing tool · t: tap tempo (while previewing),
+     enter applies it
   esc while playing: stop
   arrows: nudge selection (shift: whole beats)
   x: mirror · del: delete
@@ -110,6 +117,9 @@ impl Inspector {
             let mut ids: Vec<&String> = ap.sel.iter().collect();
             ids.sort();
             let mut sig = format!("{}|{}|{}|", ap.schema_gen, ap.doc.loaded, ap.doc.snap.variants.join(","));
+            if ids.is_empty() && !ap.midi_sel.is_empty() {
+                sig.push_str(&format!("midi{}:{}|", ap.midi_sel_gen, ap.midi_sel.len()));
+            }
             if ids.len() <= 64 {
                 for id in &ids {
                     sig.push_str(id);
@@ -160,6 +170,10 @@ impl Inspector {
         out.push(field("time", "decimal", "Beat to activate on", ap.beat_step()));
         out.push(field("angle", "decimal", "Angle to activate at", ap.angle_step()));
         let infos: Vec<_> = evs.iter().map(|e| sc.types.get(e.ty())).collect();
+        if !evs.is_empty() && evs.iter().all(|e| e.ty() == "bookmark") {
+            // the game edits these three keys with its own colour picker
+            out.push(field(RGB, "rgbKeys", "Colour of the bookmark's ring (black: no ring)", 0.0));
+        }
         if !ap.doc.snap.variants.is_empty()
             && infos.iter().all(|t| t.is_some_and(|t| !t.chart && !t.hide_variant))
         {
@@ -202,6 +216,134 @@ impl Inspector {
             }
         }
         out
+    }
+
+    fn edit_many(&self, kv: &[(&str, Value)]) {
+        if self.updating.get() {
+            return;
+        }
+        {
+            let mut ap = self.app.borrow_mut();
+            let ids: Vec<String> = ap.sel.iter().cloned().collect();
+            let ops = ids
+                .into_iter()
+                .map(|id| {
+                    let set: Map<String, Value> = kv.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+                    Op::Set { id, set, unset: Vec::new() }
+                })
+                .collect();
+            ap.edit("Edit colour", ops);
+        }
+        self.poke();
+    }
+
+    /// Options for turning the selected MIDI notes into chart notes.
+    fn midi_panel(self: &Rc<Self>) {
+        let (n, c) = {
+            let ap = self.app.borrow();
+            (ap.midi_sel.len(), ap.settings.midi_convert.clone())
+        };
+        let t = label(&format!("{n} MIDI notes selected"));
+        t.add_css_class("title-4");
+        self.content.append(&t);
+        let grid = gtk::Grid::new();
+        grid.set_row_spacing(4);
+        grid.set_column_spacing(6);
+        let set = {
+            let me = self.clone();
+            move |f: &dyn Fn(&mut crate::settings::MidiConvert)| {
+                let mut ap = me.app.borrow_mut();
+                f(&mut ap.settings.midi_convert);
+                ap.settings.save();
+            }
+        };
+        let set = Rc::new(set);
+        let dropdown = |row: i32, name: &str, tip: &str, values: &[(&str, &str)], cur: &str, f: fn(&mut crate::settings::MidiConvert, String)| {
+            let labels: Vec<&str> = values.iter().map(|v| v.1).collect();
+            let dd = gtk::DropDown::from_strings(&labels);
+            dd.set_selected(values.iter().position(|v| v.0 == cur).unwrap_or(0) as u32);
+            dd.set_tooltip_text(Some(tip));
+            let keys: Vec<String> = values.iter().map(|v| v.0.to_string()).collect();
+            let s2 = set.clone();
+            dd.connect_selected_notify(move |d| {
+                let k = keys[d.selected() as usize % keys.len()].clone();
+                s2(&|m| f(m, k.clone()));
+            });
+            grid.attach(&label(name), 0, row, 1, 1);
+            grid.attach(&dd, 1, row, 1, 1);
+        };
+        let types: Vec<(&str, &str)> = crate::app::TOOLS.iter().filter(|t| !crate::app::is_hold(t.0)).map(|t| (t.0, t.1)).collect();
+        dropdown(0, "Note type", "Long notes become holds (mine holds from mines) if that's on", &types, &c.ty, |m, v| m.ty = v);
+        dropdown(
+            1,
+            "Angle",
+            "Contour: turns by the step when the pitch goes up, back when it goes down. Pitch: base + step per semitone above the lowest note. Step: turns by the step every note. Fixed: always the base angle.",
+            &[("contour", "follow the contour"), ("pitch", "from pitch"), ("step", "step each note"), ("fixed", "fixed")],
+            &c.angle_mode,
+            |m, v| m.angle_mode = v,
+        );
+        dropdown(
+            4,
+            "Chords",
+            "Which notes of notes starting together become chart notes",
+            &[("highest", "highest note"), ("lowest", "lowest note"), ("all", "all, spread by the step")],
+            &c.chords,
+            |m, v| m.chords = v,
+        );
+        let spin = |row: i32, name: &str, lo: f64, hi: f64, step: f64, cur: f64, f: fn(&mut crate::settings::MidiConvert, f64)| {
+            let sb = gtk::SpinButton::with_range(lo, hi, step);
+            sb.set_digits(2);
+            sb.set_value(cur);
+            let s2 = set.clone();
+            sb.connect_value_changed(move |b| {
+                let v = b.value();
+                s2(&|m| f(m, v));
+            });
+            grid.attach(&label(name), 0, row, 1, 1);
+            grid.attach(&sb, 1, row, 1, 1);
+        };
+        spin(2, "Base angle", -360.0, 360.0, 22.5, c.base, |m, v| m.base = v);
+        spin(3, "Step (°)", -180.0, 180.0, 5.625, c.degrees, |m, v| m.degrees = v);
+        spin(5, "Hold if ≥ (beats)", 0.0, 64.0, 0.25, c.hold_min, |m, v| m.hold_min = v);
+        let check = |row: i32, name: &str, cur: bool, f: fn(&mut crate::settings::MidiConvert, bool)| {
+            let cb = gtk::CheckButton::with_label(name);
+            cb.set_active(cur);
+            let s2 = set.clone();
+            cb.connect_toggled(move |b| {
+                let v = b.is_active();
+                s2(&|m| f(m, v));
+            });
+            grid.attach(&cb, 0, row, 2, 1);
+        };
+        check(6, "Long notes become holds", c.holds, |m, v| m.holds = v);
+        check(7, "Snap to the beat grid", c.snap_beat, |m, v| m.snap_beat = v);
+        check(8, "Snap to the angle grid", c.snap_angle, |m, v| m.snap_angle = v);
+        self.content.append(&grid);
+        let go = gtk::Button::with_label("Create notes");
+        go.add_css_class("suggested-action");
+        {
+            let me = self.clone();
+            go.connect_clicked(move |_| {
+                me.app.borrow_mut().midi_convert();
+                me.poke();
+            });
+        }
+        let clear = gtk::Button::with_label("Deselect");
+        {
+            let me = self.clone();
+            clear.connect_clicked(move |_| {
+                me.app.borrow_mut().set_midi_selection(std::collections::HashSet::new());
+                me.poke();
+            });
+        }
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.append(&go);
+        row.append(&clear);
+        self.content.append(&row);
+        let hint = label("Click MIDI notes to select them (shift adds, ctrl toggles), or drag a box. Hide tracks in the View menu to leave them out.");
+        hint.set_wrap(true);
+        hint.add_css_class("dim-label");
+        self.content.append(&hint);
     }
 
     fn edit(&self, key: &str, v: Option<Value>) {
@@ -254,6 +396,10 @@ impl Inspector {
             let info = evs.first().and_then(|e| ap.schema.types.get(e.ty())).map(|t| t.tooltip.clone());
             (ap.doc.loaded, ap.connected, title, info)
         };
+        if evs.is_empty() && !self.app.borrow().midi_sel.is_empty() {
+            self.midi_panel();
+            return;
+        }
         if evs.is_empty() {
             let text = if !connected {
                 "Not connected to Beatblock."
@@ -295,8 +441,11 @@ impl Inspector {
         // fields the schema doesn't describe, as raw JSON
         if evs.len() == 1 {
             let known: Vec<&str> = fields.iter().map(|f| f.key.as_str()).collect();
+            let rgb = fields.iter().any(|f| f.key == RGB);
             let mut extra: Vec<(&String, &Value)> =
-                evs[0].obj.iter().filter(|(k, _)| k.as_str() != "type" && !known.contains(&k.as_str())).collect();
+                evs[0].obj.iter().filter(|(k, _)| k.as_str() != "type" && !known.contains(&k.as_str()))
+                .filter(|(k, _)| !(rgb && matches!(k.as_str(), "r" | "g" | "b")))
+                .collect();
             extra.sort_by(|a, b| a.0.cmp(b.0));
             if !extra.is_empty() {
                 let exp = gtk::Expander::new(Some("Other fields"));
@@ -346,7 +495,7 @@ impl Inspector {
     }
 
     fn add_field(self: &Rc<Self>, grid: &gtk::Grid, row: i32, f: &Field) {
-        let name = label(&f.key);
+        let name = label(if f.key == RGB { "colour" } else { &f.key });
         name.set_tooltip_text(Some(&f.tip));
         let enable = (f.optional || f.true_or_nil && f.kind != "bool").then(|| {
             let c = gtk::CheckButton::new();
@@ -450,6 +599,22 @@ impl Inspector {
                     }),
                 )
             }
+            "rgbKeys" => {
+                let b = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
+                b.connect_rgba_notify(move |b| {
+                    let c = b.rgba();
+                    let to = |x: f32| (x * 255.0).round() as i64;
+                    me.edit_many(&[("r", json!(to(c.red()))), ("g", json!(to(c.green()))), ("b", json!(to(c.blue())))]);
+                });
+                let w = b.clone();
+                (
+                    b.upcast(),
+                    Box::new(move |v, _| {
+                        let g = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_f64).unwrap_or(0.0) as f32 / 255.0;
+                        w.set_rgba(&gdk::RGBA::new(g("r"), g("g"), g("b"), 1.0));
+                    }),
+                )
+            }
             "colorIndex" => {
                 let lo = if f.prop.as_ref().is_some_and(|p| p.opt_bool("noColor")) { -1.0 } else { 0.0 };
                 let sb = gtk::SpinButton::with_range(lo, 7.0, 1.0);
@@ -549,6 +714,16 @@ impl Inspector {
     fn refresh(&self, evs: &[Event]) {
         let setters = self.setters.borrow();
         for (key, set) in setters.iter() {
+            if key == RGB {
+                let rgb = |e: &Event| {
+                    let c = |k: &str| e.num(k).unwrap_or(0.0);
+                    json!({"r": c("r"), "g": c("g"), "b": c("b")})
+                };
+                let first = evs.first().map(rgb);
+                let mixed = evs.iter().skip(1).any(|e| Some(rgb(e)) != first);
+                set(first.as_ref(), mixed);
+                continue;
+            }
             let first = evs.first().and_then(|e| e.obj.get(key));
             let mixed = evs.iter().skip(1).any(|e| e.obj.get(key) != first);
             set(first, mixed);

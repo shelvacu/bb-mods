@@ -88,3 +88,74 @@ impl Timing {
         self.by_beat(beat).bpm
     }
 }
+
+/// One timing event of the level, as edited by the retiming tools.
+#[derive(Clone, Debug)]
+pub struct TimingEvent {
+    pub id: String,
+    pub is_play: bool,
+    pub beat: f64,
+    pub bpm: f64,
+    /// only for `play`: seconds into the song at its beat
+    pub offset: f64,
+}
+
+pub fn timing_events(doc: &Doc) -> Vec<TimingEvent> {
+    let mut out = Vec::new();
+    let mut have_play = false;
+    for e in &doc.events {
+        match e.ty() {
+            "play" if !have_play => {
+                have_play = true;
+                out.push(TimingEvent {
+                    id: e.id.clone(),
+                    is_play: true,
+                    beat: e.time(),
+                    bpm: e.num("bpm").filter(|b| *b > 0.0).unwrap_or(120.0),
+                    offset: e.num("offset").unwrap_or(0.0),
+                });
+            }
+            "setBPM" => {
+                if let Some(bpm) = e.num("bpm").filter(|b| *b > 0.0) {
+                    out.push(TimingEvent { id: e.id.clone(), is_play: false, beat: e.time(), bpm, offset: 0.0 });
+                }
+            }
+            _ => {}
+        }
+    }
+    // play first, then by beat (lovebpm puts play's point first)
+    out.sort_by(|a, b| b.is_play.cmp(&a.is_play).then(a.beat.total_cmp(&b.beat)));
+    out
+}
+
+impl Timing {
+    pub fn from_events(evs: &[TimingEvent]) -> Timing {
+        let Some(play) = evs.iter().find(|e| e.is_play) else { return Timing::default() };
+        let mut pts = vec![Point { beat: play.beat, sec: play.offset, bpm: play.bpm }];
+        for e in evs.iter().filter(|e| !e.is_play) {
+            let last = *pts.last().unwrap();
+            pts.push(Point { beat: e.beat, sec: last.sec + (e.beat - last.beat) / last.bpm * 60.0, bpm: e.bpm });
+        }
+        Timing { pts }
+    }
+}
+
+/// `evs` with event `i` changed by `f`. With `keep_audio`, the timing
+/// events after it keep their song time (so their beats move).
+pub fn retimed(evs: &[TimingEvent], i: usize, keep_audio: bool, f: impl FnOnce(&mut TimingEvent)) -> Vec<TimingEvent> {
+    let old = Timing::from_events(evs);
+    let mut out = evs.to_vec();
+    f(&mut out[i]);
+    if keep_audio {
+        let pivot = if out[i].is_play { f64::NEG_INFINITY } else { evs[i].beat };
+        for k in 0..out.len() {
+            if k == i || out[k].is_play || evs[k].beat <= pivot {
+                continue;
+            }
+            let sec = old.beat_to_sec(evs[k].beat);
+            let partial = Timing::from_events(&out[..k]);
+            out[k].beat = crate::app::round(partial.sec_to_beat(sec));
+        }
+    }
+    out
+}

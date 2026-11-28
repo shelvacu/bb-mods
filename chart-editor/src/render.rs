@@ -450,6 +450,7 @@ pub enum SegSlot {
 pub enum MidiSlot {
     Notes,
     Guides,
+    Sel,
 }
 
 /// Per-frame world mapping.
@@ -521,7 +522,7 @@ impl Renderer {
                 segs.insert(s, Slot::new(&gl, SEG_ATTRS, true));
             }
             let mut midis = HashMap::new();
-            for s in [MidiSlot::Notes, MidiSlot::Guides] {
+            for s in [MidiSlot::Notes, MidiSlot::Guides, MidiSlot::Sel] {
                 midis.insert(s, Slot::new(&gl, MIDI_ATTRS, true));
             }
             let rects = Slot::new(&gl, RECT_ATTRS, true);

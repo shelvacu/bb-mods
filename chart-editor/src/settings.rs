@@ -18,6 +18,38 @@ impl Default for LevelSettings {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct MidiConvert {
+    pub ty: String,
+    /// pitch, contour, step or fixed
+    pub angle_mode: String,
+    pub base: f64,
+    pub degrees: f64,
+    /// all, highest or lowest
+    pub chords: String,
+    pub holds: bool,
+    pub hold_min: f64,
+    pub snap_beat: bool,
+    pub snap_angle: bool,
+}
+
+impl Default for MidiConvert {
+    fn default() -> Self {
+        MidiConvert {
+            ty: "block".into(),
+            angle_mode: "contour".into(),
+            base: 0.0,
+            degrees: 22.5,
+            chords: "highest".into(),
+            holds: true,
+            hold_min: 1.0,
+            snap_beat: true,
+            snap_angle: true,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     /// divisions per beat, 0 = off
     pub beat_snap: u32,
@@ -40,6 +72,13 @@ pub struct Settings {
     pub midi_guides: bool,
     pub snap_midi: bool,
     pub show_fps: bool,
+    pub music_volume: f32,
+    pub tick_volume: f32,
+    /// notes, midi, both or off
+    pub ticks: String,
+    /// retiming moves notes and later tempo changes so they stay on the audio
+    pub keep_audio: bool,
+    pub midi_convert: MidiConvert,
     pub levels: HashMap<String, LevelSettings>,
 }
 
@@ -65,6 +104,11 @@ impl Default for Settings {
             midi_guides: true,
             snap_midi: false,
             show_fps: false,
+            music_volume: 1.0,
+            tick_volume: 0.6,
+            ticks: "notes".into(),
+            keep_audio: true,
+            midi_convert: MidiConvert::default(),
             levels: HashMap::new(),
         }
     }

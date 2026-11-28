@@ -29,6 +29,9 @@ pub struct Ui {
     beat_snap: gtk::DropDown,
     angle_snap: gtk::DropDown,
     play_btn: gtk::Button,
+    preview_btn: gtk::Button,
+    bookmarks: gtk::Box,
+    bookmarks_sig: RefCell<String>,
     rec_btn: gtk::Button,
     midi_tracks: gtk::Box,
     midi_offset: gtk::SpinButton,
@@ -93,8 +96,11 @@ impl Ui {
         rate.set_tooltip_text(Some("Playtest speed"));
         rate.set_value(app.borrow().settings.playtest_rate);
         header.pack_end(&rec_btn);
+        let preview_btn = gtk::Button::with_label("♪ Preview");
+        preview_btn.set_tooltip_text(Some("Play the song here with hitsounds (space)"));
         header.pack_end(&play_btn);
         header.pack_end(&rate);
+        header.pack_end(&preview_btn);
         win.set_titlebar(Some(&header));
 
         // tool row
@@ -117,8 +123,29 @@ impl Ui {
             tools_box.append(&b);
             tools.push(b);
         }
+        let timing_btn = gtk::ToggleButton::with_label("Timing");
+        timing_btn.set_group(Some(&sel_btn));
+        timing_btn.set_tooltip_text(Some(
+            "Timing (0): drag the spectrogram so a hit lands on a beat line (changes the tempo before it; shift moves the whole song). Click adds a tempo change.",
+        ));
+        tools_box.append(&timing_btn);
+        tools.push(timing_btn);
         sel_btn.set_active(true);
         toolrow.append(&tools_box);
+        let bm_btn = gtk::MenuButton::new();
+        bm_btn.set_label("Bookmarks");
+        bm_btn.set_tooltip_text(Some("Jump to a bookmark (b adds one at the cursor, [ and ] jump)"));
+        let bookmark_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let bm_scroll = gtk::ScrolledWindow::builder()
+            .child(&bookmark_box)
+            .max_content_height(500)
+            .propagate_natural_height(true)
+            .propagate_natural_width(true)
+            .build();
+        let bm_pop = gtk::Popover::new();
+        bm_pop.set_child(Some(&bm_scroll));
+        bm_btn.set_popover(Some(&bm_pop));
+        toolrow.append(&bm_btn);
         toolrow.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         let bs_strs: Vec<String> = BEAT_SNAPS.iter().map(|v| if *v == 0 { "free".into() } else { format!("1/{v}") }).collect();
         let as_strs: Vec<String> = ANGLE_SNAPS.iter().map(|v| if *v == 0 { "free".into() } else { format!("{v}") }).collect();
@@ -147,7 +174,11 @@ impl Ui {
         let c_raise = check("Raise the game window on playtest", s.raise_game);
         let c_fps = check("Show FPS", s.show_fps);
         let c_auto = check("Spectrogram auto levels", s.spec_auto);
-        for c in [&c_midi, &c_guides, &c_snapmidi, &c_follow, &c_return, &c_sync, &c_raise, &c_fps, &c_auto] {
+        let c_keep = check("Retiming keeps notes on the audio", s.keep_audio);
+        c_keep.set_tooltip_text(Some(
+            "Changing a tempo moves the notes and tempo changes after it so they stay where they were in the song",
+        ));
+        for c in [&c_midi, &c_guides, &c_snapmidi, &c_follow, &c_return, &c_sync, &c_raise, &c_fps, &c_auto, &c_keep] {
             pop_box.append(c);
         }
         let grid = gtk::Grid::new();
@@ -165,6 +196,21 @@ impl Ui {
         grid.attach(&ceil, 1, 1, 1, 1);
         grid.attach(&gtk::Label::new(Some("MIDI offset (ms)")), 0, 2, 1, 1);
         grid.attach(&midi_offset, 1, 2, 1, 1);
+        let ticks_modes = ["notes", "midi", "both", "off"];
+        let ticks_dd = gtk::DropDown::from_strings(&["chart notes", "MIDI notes", "both", "off"]);
+        ticks_dd.set_selected(ticks_modes.iter().position(|m| *m == s.ticks).unwrap_or(0) as u32);
+        let music_vol = gtk::SpinButton::with_range(0.0, 1.0, 0.05);
+        music_vol.set_digits(2);
+        music_vol.set_value(s.music_volume as f64);
+        let tick_vol = gtk::SpinButton::with_range(0.0, 1.0, 0.05);
+        tick_vol.set_digits(2);
+        tick_vol.set_value(s.tick_volume as f64);
+        grid.attach(&gtk::Label::new(Some("Preview hitsounds")), 0, 3, 1, 1);
+        grid.attach(&ticks_dd, 1, 3, 1, 1);
+        grid.attach(&gtk::Label::new(Some("Music volume")), 0, 4, 1, 1);
+        grid.attach(&music_vol, 1, 4, 1, 1);
+        grid.attach(&gtk::Label::new(Some("Hitsound volume")), 0, 5, 1, 1);
+        grid.attach(&tick_vol, 1, 5, 1, 1);
         pop_box.append(&grid);
         let midi_btns = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let midi_open = gtk::Button::with_label("Choose MIDI file…");
@@ -220,6 +266,9 @@ impl Ui {
             beat_snap,
             angle_snap,
             play_btn,
+            preview_btn,
+            bookmarks: bookmark_box,
+            bookmarks_sig: RefCell::new(String::new()),
             rec_btn,
             midi_tracks,
             midi_offset,
@@ -274,7 +323,13 @@ impl Ui {
                     return;
                 }
                 let mut ap = u.app.borrow_mut();
-                ap.tool = if i == 0 { Tool::Select } else { Tool::Place(TOOLS[i - 1].0.to_string()) };
+                ap.tool = if i == 0 {
+                    Tool::Select
+                } else if i > TOOLS.len() {
+                    Tool::Timing
+                } else {
+                    Tool::Place(TOOLS[i - 1].0.to_string())
+                };
                 ap.ghost = None;
                 drop(ap);
                 u.canvas.area.grab_focus();
@@ -347,6 +402,42 @@ impl Ui {
         bind(&c_raise, |s, v| s.raise_game = v);
         bind(&c_fps, |s, v| s.show_fps = v);
         bind(&c_auto, |s, v| s.spec_auto = v);
+        bind(&c_keep, |s, v| s.keep_audio = v);
+        {
+            let u = ui.clone();
+            ticks_dd.connect_selected_notify(move |d| {
+                let mut ap = u.app.borrow_mut();
+                ap.settings.ticks = ticks_modes[d.selected() as usize % 4].to_string();
+                ap.settings.save();
+                ap.update_ticks(true);
+            });
+        }
+        {
+            let u = ui.clone();
+            music_vol.connect_value_changed(move |b| {
+                let mut ap = u.app.borrow_mut();
+                ap.settings.music_volume = b.value() as f32;
+                ap.settings.save();
+                ap.update_ticks(false);
+            });
+        }
+        {
+            let u = ui.clone();
+            tick_vol.connect_value_changed(move |b| {
+                let mut ap = u.app.borrow_mut();
+                ap.settings.tick_volume = b.value() as f32;
+                ap.settings.save();
+                ap.update_ticks(false);
+            });
+        }
+        {
+            let u = ui.clone();
+            ui.preview_btn.connect_clicked(move |_| {
+                u.app.borrow_mut().preview_toggle();
+                u.sync();
+                u.canvas.poke(&u.app);
+            });
+        }
         {
             let u = ui.clone();
             floor.connect_value_changed(move |b| {
@@ -768,6 +859,7 @@ impl Ui {
             let ti = match &ap.tool {
                 Tool::Select => 0,
                 Tool::Place(t) => TOOLS.iter().position(|x| x.0 == t).map(|i| i + 1).unwrap_or(0),
+                Tool::Timing => TOOLS.len() + 1,
             };
             if !self.tools[ti].is_active() {
                 self.tools[ti].set_active(true);
@@ -778,12 +870,50 @@ impl Ui {
             if let Some(i) = ANGLE_SNAPS.iter().position(|v| *v == ap.settings.angle_snap) {
                 self.angle_snap.set_selected(i as u32);
             }
+            self.preview_btn.set_label(if ap.previewing() { "⏸ Pause" } else { "♪ Preview" });
             self.play_btn.set_label(if ap.play.playing && !ap.play.rec { "■ Stop" } else { "▶ Playtest" });
             self.rec_btn.set_label(if ap.play.playing && ap.play.rec { "■ Stop" } else { "● Record" });
             self.status.set_text(&status_text(&ap));
         }
         self.updating.set(false);
+        self.sync_bookmarks();
         self.inspector.sync();
+    }
+
+    fn sync_bookmarks(self: &Rc<Self>) {
+        let bms = self.app.borrow().bookmarks();
+        let sig: String = bms.iter().map(|b| format!("{}:{};", b.0, b.1)).collect();
+        if *self.bookmarks_sig.borrow() == sig {
+            return;
+        }
+        *self.bookmarks_sig.borrow_mut() = sig;
+        while let Some(c) = self.bookmarks.first_child() {
+            self.bookmarks.remove(&c);
+        }
+        if bms.is_empty() {
+            let l = gtk::Label::new(Some("No bookmarks yet: press b to add one at the cursor"));
+            l.add_css_class("dim-label");
+            self.bookmarks.append(&l);
+        }
+        for (beat, name, _, _) in bms {
+            let sec = self.app.borrow().timing.beat_to_sec(beat);
+            let text = format!("{}   {}  ·  beat {}", canvas::fmt_time(sec), if name.is_empty() { "(unnamed)" } else { &name }, beat);
+            let b = gtk::Button::with_label(&text);
+            b.add_css_class("flat");
+            if let Some(l) = b.child().and_then(|c| c.downcast::<gtk::Label>().ok()) {
+                l.set_xalign(0.0);
+            }
+            let u = self.clone();
+            b.connect_clicked(move |b| {
+                u.app.borrow_mut().jump_to(beat);
+                if let Some(p) = b.ancestor(gtk::Popover::static_type()).and_then(|p| p.downcast::<gtk::Popover>().ok()) {
+                    p.popdown();
+                }
+                u.canvas.poke(&u.app);
+                u.canvas.area.grab_focus();
+            });
+            self.bookmarks.append(&b);
+        }
     }
 }
 
