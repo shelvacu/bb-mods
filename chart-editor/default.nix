@@ -19,7 +19,7 @@ rustPlatform.buildRustPackage {
   buildInputs = [ gtk4 libglvnd alsa-lib ];
   # loaded with dlopen for GL function pointers
   postFixup = ''
-    patchelf --add-rpath ${lib.makeLibraryPath [ libglvnd ]} $out/bin/bb-chart-editor
+    patchelf --add-rpath ${lib.makeLibraryPath [ libglvnd ]} $out/bin/.bb-chart-editor-wrapped
   '';
   meta.mainProgram = "bb-chart-editor";
 }
