@@ -5,3 +5,4 @@
 .lovelyignore
 .nolovelyignore
 config.json
+/chart-editor/target

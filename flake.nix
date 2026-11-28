@@ -18,6 +18,11 @@
       default = self.packages.${system}.beatblock;
       inherit native shelly-mod;
       beatblock = dissection.beatblock.modded.override { bbpMods = { inherit shelly-mod; }; };
+      chart-editor = pkgs.callPackage ./chart-editor { };
+    };
+    devShells.${system}.chart-editor = pkgs.mkShell {
+      inputsFrom = [ self.packages.${system}.chart-editor ];
+      packages = [ pkgs.rust-analyzer pkgs.clippy pkgs.rustfmt ];
     };
   };
 }
