@@ -1,0 +1,26 @@
+{
+	"defaultVariant": "wiggle",
+	"metadata": {
+		"artist": "click track",
+		"bg": false,
+		"charter": "claude",
+		"description": "Left/right 8ths at 140 BPM. With the normal paddle this is easy at any frame rate; after the paddle shrinks to 20 degrees (which also caps it at 20 degrees per frame) it can't be hit below 33 FPS.",
+		"difficulty": 2,
+		"songName": "30 FPS Wiggle Test",
+		"lightWarning": false
+	},
+	"properties": {
+		"formatversion": 17
+	},
+	"variants": [
+		{
+			"charter": "claude",
+			"difficulty": 2,
+			"display": "Wiggle",
+			"hidden": false,
+			"levelFile": "level-wiggle.json",
+			"name": "wiggle",
+			"slot": 0
+		}
+	]
+}

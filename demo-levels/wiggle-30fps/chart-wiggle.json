@@ -1,0 +1,251 @@
+[
+	{
+		"angle": 90,
+		"time": 4.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 4.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 5.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 5.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 6.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 6.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 7.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 7.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 8.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 8.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 9.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 9.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 10.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 10.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 11.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 11.5,
+		"type": "block"
+	},
+	{
+		"angle": 0,
+		"duration": 1,
+		"ease": "linear",
+		"newWidth": 20,
+		"paddle": 1,
+		"time": 13,
+		"type": "paddles"
+	},
+	{
+		"angle": 90,
+		"time": 16.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 16.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 17.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 17.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 18.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 18.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 19.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 19.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 20.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 20.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 21.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 21.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 22.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 22.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 23.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 23.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 24.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 24.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 25.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 25.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 26.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 26.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 27.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 27.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 28.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 28.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 29.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 29.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 30.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 30.5,
+		"type": "block"
+	},
+	{
+		"angle": 90,
+		"time": 31.0,
+		"type": "block"
+	},
+	{
+		"angle": 270,
+		"time": 31.5,
+		"type": "block"
+	}
+]

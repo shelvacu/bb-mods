@@ -1,0 +1,27 @@
+{
+	"properties": {
+		"formatversion": 17,
+		"loadBeat": -1,
+		"offset": 4,
+		"speed": 75,
+		"startBeat": 0
+	},
+	"events": [
+		{
+			"angle": 0,
+			"bpm": 140,
+			"file": "song.ogg",
+			"order": 0,
+			"time": 0,
+			"type": "play",
+			"volume": 1
+		},
+		{
+			"angle": 0,
+			"order": 0,
+			"time": 34,
+			"type": "showResults",
+			"fadeTime": 2
+		}
+	]
+}
