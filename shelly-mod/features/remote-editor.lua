@@ -386,7 +386,10 @@ local function pendingSig(st)
 	if not (p and p.level == st.level) then
 		return "none"
 	end
-	return table.concat({ tostring(p), #p.notes, p.beatSnap, p.angleSnap, p.shiftMs }, "|")
+	local s = rec.settings()
+	-- long presses become holds by these at display time
+	return table.concat({ tostring(p), #p.notes, p.beatSnap, p.angleSnap, p.shiftMs,
+		tostring(s.longPress), s.holdThreshold }, "|")
 end
 
 local function hello(c)
