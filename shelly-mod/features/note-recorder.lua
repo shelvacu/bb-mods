@@ -1,6 +1,8 @@
 -- Editor: place notes by playing along. Recording is the editor's own
 -- playtest; bound keys drop notes at Cranky's angle. They stay pending,
 -- snapped on display, until accepted (one undoable command) or discarded.
+local ffi = require("ffi")
+
 local PATH = "savedata/shelly-note-recorder.json"
 
 local POINT_TYPES = { "block", "mine", "side", "inverse" }
@@ -37,6 +39,10 @@ local function load()
 			}
 		end
 		settings.speed = tonumber(settings.speed) or 0.5
+		settings.lookahead = settings.lookahead == true
+		settings.lookaheadBeats = tonumber(settings.lookaheadBeats) or 4
+		settings.lookaheadVolume = tonumber(settings.lookaheadVolume) or 1
+		settings.lookaheadLeft = settings.lookaheadLeft == true
 	end
 	return settings
 end
@@ -64,9 +70,20 @@ local rec
 -- { level, notes, beatSnap, angleSnap, shiftMs }
 local pending
 local listening -- index of the bind waiting for a key, or "new"
+local saveSoon, setting
 
 local function wrap180(d)
 	return (d + 180) % 360 - 180
+end
+
+-- level.bpm is left scaled by the last play's rateMod
+local function songBpm(st)
+	for _, e in ipairs(st.level.events) do
+		if e.type == "play" and tonumber(e.bpm) then
+			return e.bpm
+		end
+	end
+	return st.level.bpm or 100
 end
 
 local function nowBeat(st)
@@ -108,15 +125,20 @@ local function finishRecording(st)
 	if #r.notes == 0 then
 		return
 	end
-	table.sort(r.notes, function(a, b) return a.time < b.time end)
-	local beat = st:getBeatSnapValue()
-	pending = {
-		level = st.level,
-		notes = r.notes,
-		beatSnap = st.beatSnap == 0 and 0 or beat,
-		angleSnap = st.angleSnap == 0 and 0 or st:getAngleSnapValue(),
-		shiftMs = 0,
-	}
+	if pending and pending.level == st.level then
+		for _, n in ipairs(r.notes) do
+			pending.notes[#pending.notes + 1] = n
+		end
+	else
+		pending = {
+			level = st.level,
+			notes = r.notes,
+			beatSnap = st.beatSnap == 0 and 0 or st:getBeatSnapValue(),
+			angleSnap = st.angleSnap == 0 and 0 or st:getAngleSnapValue(),
+			shiftMs = 0,
+		}
+	end
+	table.sort(pending.notes, function(a, b) return a.time < b.time end)
 end
 
 local function updateRecording(st)
@@ -178,7 +200,7 @@ end
 -- Returns the events and how many duplicates were merged away.
 local function pendingEvents(st)
 	local p = pending
-	local shift = st.gm:msToBeat(p.shiftMs)
+	local shift = p.shiftMs / 60000 * songBpm(st)
 	local out, seen, merged = {}, {}, 0
 	for _, n in ipairs(p.notes) do
 		local e = { type = n.type, time = snapTo(n.time + shift, p.beatSnap) }
@@ -250,6 +272,14 @@ local function angleFmt(v)
 	return v == 0 and "none" or (v .. " directions")
 end
 
+-- Saves when a widget changed the value.
+setting = function(new, old)
+	if new ~= old then
+		saveSoon = true
+	end
+	return new
+end
+
 local function drawWindow(st)
 	local s = load()
 	helpers.SetNextWindowPos(10, 280, "ImGuiCond_FirstUseEver")
@@ -263,16 +293,51 @@ local function drawWindow(st)
 		s.speed = math.max(speed, 0.1)
 		save()
 	end
-	imgui.BeginDisabled(pending ~= nil)
 	if imgui.Button("Record from editor beat") then
 		startRecording(st)
 	end
-	imgui.EndDisabled()
+	imgui.SetItemTooltip("Plays from the editor beat; Esc or P stops. Pending notes play along, and new ones join them.")
+
 	if pending then
-		imgui.SetItemTooltip("Accept or discard the pending notes first.")
-	else
-		imgui.SetItemTooltip("Plays from the editor beat; Esc or P stops.")
+		local events, merged = pendingEvents(st)
+		imgui.SeparatorText("Pending")
+		imgui.Text(#events .. " notes" .. (merged > 0 and (" (" .. merged .. " duplicates merged)") or ""))
+		imgui.SetNextItemWidth(110)
+		pending.beatSnap = snapCombo("Beat snap", BEAT_SNAPS, pending.beatSnap, beatFmt)
+		imgui.SetNextItemWidth(110)
+		pending.angleSnap = snapCombo("Angle snap", ANGLE_SNAPS, pending.angleSnap, angleFmt)
+		imgui.SetNextItemWidth(110)
+		pending.shiftMs = helpers.InputFloat("Shift (ms)", pending.shiftMs, 5)
+		imgui.SetItemTooltip("Moves every pending note later (or earlier, negative), before snapping.")
+		if imgui.Button("Playtest") then
+			st.startBeat = st.editorBeat + st.offset - 1
+			st:playLevel()
+		end
+		imgui.SetItemTooltip("From the editor beat, at the editor's playback speed. P works too; pending notes are in every playtest.")
+		imgui.SameLine()
+		if imgui.Button("Accept") then
+			accept(st)
+		end
+		imgui.SameLine()
+		if imgui.Button("Discard") then
+			pending = nil
+		end
 	end
+	imgui.SeparatorText("Lookahead")
+	s.lookahead = setting(helpers.InputBool("Hear the song ahead in one ear", s.lookahead), s.lookahead)
+	imgui.SetItemTooltip("While recording, one ear plays the song now and the other plays it ahead. Both are mixed down to mono.")
+	imgui.BeginDisabled(not s.lookahead)
+	imgui.SetNextItemWidth(110)
+	s.lookaheadBeats = setting(math.max(helpers.InputFloat("Beats ahead", s.lookaheadBeats, 1), 0), s.lookaheadBeats)
+	imgui.SetNextItemWidth(110)
+	if imgui.BeginCombo("Ahead ear", s.lookaheadLeft and "left" or "right") then
+		if imgui.Selectable_Bool("left", s.lookaheadLeft) then s.lookaheadLeft = setting(true, s.lookaheadLeft) end
+		if imgui.Selectable_Bool("right", not s.lookaheadLeft) then s.lookaheadLeft = setting(false, s.lookaheadLeft) end
+		imgui.EndCombo()
+	end
+	imgui.SetNextItemWidth(110)
+	s.lookaheadVolume = setting(helpers.SliderFloat("Ahead volume", s.lookaheadVolume, 0, 1, "%.2f"), s.lookaheadVolume)
+	imgui.EndDisabled()
 
 	imgui.SeparatorText("Keys")
 	local remove
@@ -308,26 +373,11 @@ local function drawWindow(st)
 	end
 	imgui.TextDisabled("Hold types last while the key is held.")
 
-	if pending then
-		local events, merged = pendingEvents(st)
-		imgui.SeparatorText("Pending")
-		imgui.Text(#events .. " notes" .. (merged > 0 and (" (" .. merged .. " duplicates merged)") or ""))
-		imgui.SetNextItemWidth(110)
-		pending.beatSnap = snapCombo("Beat snap", BEAT_SNAPS, pending.beatSnap, beatFmt)
-		imgui.SetNextItemWidth(110)
-		pending.angleSnap = snapCombo("Angle snap", ANGLE_SNAPS, pending.angleSnap, angleFmt)
-		imgui.SetNextItemWidth(110)
-		pending.shiftMs = helpers.InputFloat("Shift (ms)", pending.shiftMs, 5)
-		imgui.SetItemTooltip("Moves every pending note later (or earlier, negative), before snapping.")
-		if imgui.Button("Accept") then
-			accept(st)
-		end
-		imgui.SameLine()
-		if imgui.Button("Discard") then
-			pending = nil
-		end
-	end
 	imgui.End()
+	if saveSoon and not imgui.IsAnyItemActive() then
+		saveSoon = false
+		save()
+	end
 end
 
 -- Drawing -------------------------------------------------------------------
@@ -393,6 +443,7 @@ end
 function M.pending()
 	return pending
 end
+M.settings = load
 
 -- Hooks ---------------------------------------------------------------------
 
@@ -420,6 +471,98 @@ function Gamestate:setFgDraw(f)
 		end
 	end
 	return baseSetFgDraw(self, f)
+end
+
+-- Pending notes go into the play's copy of the events (resetLevel), and
+-- straight back out.
+local function wrapPlayLevel(st)
+	local base = st.playLevel
+	function st.playLevel(self, ...)
+		local added = enabled() and pending and pending.level == self.level and pendingEvents(self)
+		if not added or #added == 0 then
+			return base(self, ...)
+		end
+		local events = self.level.events
+		local n = #events
+		for _, e in ipairs(added) do
+			events[#events + 1] = e
+		end
+		local ok, err = pcall(base, self, ...)
+		for i = #events, n + 1, -1 do
+			events[i] = nil
+		end
+		if not ok then
+			error(err, 0)
+		end
+	end
+end
+
+local baseSetUpdate = Gamestate.setUpdate
+function Gamestate:setUpdate(f)
+	if self.name == "Editor" and self.playLevel then
+		wrapPlayLevel(self)
+	end
+	return baseSetUpdate(self, f)
+end
+
+-- Stereo copy of the song: one channel now, the other `shift` frames ahead.
+local lookaheadCache
+local function lookaheadData(sd, shift, left, volume)
+	local c = lookaheadCache
+	if c and c.sd == sd and c.shift == shift and c.left == left and c.volume == volume then
+		return c.data
+	end
+	local n, ch = sd:getSampleCount(), sd:getChannelCount()
+	local out = love.sound.newSoundData(n, sd:getSampleRate(), 16, 2)
+	local dst = ffi.cast("int16_t*", out:getFFIPointer())
+	local nowCh, aheadCh = left and 1 or 0, left and 0 or 1
+	if sd:getBitDepth() == 16 then
+		local src = ffi.cast("int16_t*", sd:getFFIPointer())
+		local mono
+		if ch == 2 then
+			mono = function(i) return (src[2 * i] + src[2 * i + 1]) * 0.5 end
+		else
+			mono = function(i) return src[i * ch] end
+		end
+		for i = 0, n - 1 do
+			dst[2 * i + nowCh] = mono(i)
+			dst[2 * i + aheadCh] = i + shift < n and mono(i + shift) * volume or 0
+		end
+	else
+		local function mono(i)
+			local v = 0
+			for c = 1, ch do
+				v = v + sd:getSample(i, c)
+			end
+			return math.max(-32768, math.min(32767, v / ch * 32767))
+		end
+		for i = 0, n - 1 do
+			dst[2 * i + nowCh] = mono(i)
+			dst[2 * i + aheadCh] = i + shift < n and mono(i + shift) * volume or 0
+		end
+	end
+	lookaheadCache = { sd = sd, shift = shift, left = left, volume = volume, data = out }
+	return out
+end
+
+function M.lookaheadCache()
+	return lookaheadCache
+end
+
+local basePlayOnBeat = Event.onBeat.play
+Event.onBeat.play = function(event, ...)
+	local s = load()
+	if not (rec and enabled() and s.lookahead and s.lookaheadBeats > 0 and cs.soundData) then
+		return basePlayOnBeat(event, ...)
+	end
+	local sd = cs.soundData
+	local shift = math.floor(s.lookaheadBeats * 60 / event.bpm * sd:getSampleRate() + 0.5)
+	cs.soundData = lookaheadData(sd, shift, s.lookaheadLeft, s.lookaheadVolume)
+	local ok, err = pcall(basePlayOnBeat, event, ...)
+	cs.soundData = sd
+	if not ok then
+		error(err, 0)
+	end
 end
 
 local baseUpdate = Gamestate.update
