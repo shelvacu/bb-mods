@@ -92,10 +92,26 @@ Columns, left to right, all sharing one time axis (later is up):
 - **Spectrogram**: mel spectrogram of the song, cached in
   `~/.cache/bb-chart-editor`.
 
-Space playtests in the game from the cursor (at the speed in the toolbar),
-R records with `noteRecorder`; the recorder's pending notes show in blue with
-its snap/shift controls and Accept/Discard in the inspector. The key and mouse
-bindings are listed in the inspector when nothing is selected.
+Space previews the song in the editor from the cursor, with a tick on every
+chart note (or MIDI note, or both; View menu), at the speed in the toolbar. P
+playtests in the game from the cursor, R records with `noteRecorder`; the
+recorder's pending notes show in blue with its snap/shift controls and
+Accept/Discard in the inspector. The key and mouse bindings are listed in the
+inspector when nothing is selected.
+
+- **MIDI to notes**: select MIDI notes (click, or drag a box in the MIDI
+  column) and the inspector offers to turn them into chart notes: type, angle
+  (following the melody's contour, from pitch, stepping, or fixed), what to do
+  with chords, long notes as holds, snapping.
+- **Bookmarks** are the game's `bookmark` events: B adds one at the cursor,
+  `[`/`]` jump between them, the Bookmarks menu lists them with their times.
+- **Tempo**: the Timing tool (0) lets you grab the spectrogram and drop a hit
+  on a beat line, which changes the tempo before it (shift: moves the whole
+  song instead). Clicking adds a tempo change to drag after. T while
+  previewing taps a tempo; Enter gives the current section that tempo. With
+  "Retiming keeps notes on the audio" (on by default), everything after the
+  change, notes, bookmarks and later tempo changes, moves so it stays where it
+  was in the song.
 
 ## `replay`
 

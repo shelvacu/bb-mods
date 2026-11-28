@@ -67,6 +67,24 @@ Removal uses `ShellyRemoveSet` (O(n)); the game's `RemoveMultiple` is O(n·m).
   editor's own code at 0.3% of CPU while panning a zoomed-out 81k-event chart,
   the rest rasterization.
 
+## Preview audio
+
+`audio.rs`: a decoder thread per play (symphonia, seek, linear resampling at
+the preview speed) mixes ticks in at their exact source sample and keeps 0.4 s
+in a buffer; the cpal callback only copies. 0.12 s underran on the loaded
+test VM. The UI's position is frames consumed minus the reported output
+latency. `BBCE_AUDIO_DUMP=<file.wav>` replaces the device with a real-time
+writer, for tests: ticks landed within 0.1 ms of the chart's note times, and
+playback from mid-song matched the song (checked against ffmpeg).
+
+## Retiming
+
+`timing::retimed` changes one timing event (`play` bpm/offset or a `setBPM`)
+and, with keep-on-audio, recomputes later timing events' beats from their old
+song times; `App::retime_ops` then remaps every later event's `time` (and
+`duration`) through old seconds → new beats. One edit, so one undo step.
+Times are rounded to 1e-6 beats, BPMs to 1e-4.
+
 ## Known gaps
 
 - Not checked on a real GPU or Wayland yet.
@@ -74,4 +92,7 @@ Removal uses `ShellyRemoveSet` (O(n)); the game's `RemoveMultiple` is O(n·m).
   80k events); fine so far, incremental if it hitches.
 - The spectrogram keeps its whole pyramid in RAM (~370 MB for 2 hours) as
   well as on the GPU.
-- No audio preview inside the editor; listening is via playtest.
+- While dragging with the timing tool only the spectrogram moves; notes jump
+  to their kept-on-audio places on release.
+- In the Xvfb test setup (no window manager) popovers don't close, so test
+  them last or restart the editor.
