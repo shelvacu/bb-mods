@@ -4,7 +4,7 @@
 		"artist": "click track",
 		"bg": false,
 		"charter": "claude",
-		"description": "Left/right 16ths at 105 BPM. Easy with the normal paddle; after it shrinks to 16.5 degrees (capping it at 16.5 degrees per frame) it can't be hit below 63 FPS.",
+		"description": "Left/right 16ths at 105 BPM on a 16.5 degree paddle (capping it at 16.5 degrees per frame); it can't be hit below 63 FPS. The click track pans with the notes.",
 		"difficulty": 3,
 		"songName": "60 FPS Wiggle Test",
 		"lightWarning": false
