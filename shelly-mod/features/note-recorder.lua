@@ -477,6 +477,12 @@ end
 function M.pending()
 	return pending
 end
+function M.discard()
+	pending = nil
+end
+function M.recording()
+	return rec ~= nil
+end
 M.settings = load
 
 -- Hooks ---------------------------------------------------------------------

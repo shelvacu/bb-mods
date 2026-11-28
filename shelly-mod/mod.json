@@ -18,6 +18,7 @@
 		"devLevelSelect": true,
 		"editorTextDifficulty": true,
 		"noteRecorder": true,
+		"remoteEditor": true,
 		"costumeDrawStick": true,
 		"decoIdMissing": true,
 		"jsonErrorPaths": true,

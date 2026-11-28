@@ -40,4 +40,5 @@ toggle("fastJson", "Fast JSON loading", "Parse JSON (levels, charts, save data) 
 
 imgui.SeparatorText("Editor")
 toggle("editorTextDifficulty", "Text variant difficulty", "A chart variant's difficulty can be free text (\"??\", \"EX\").")
+toggle("remoteEditor", "Chart editor link", "Lets the separate chart editor app edit the level open in the editor (localhost port 47321).")
 toggle("noteRecorder", "Note recorder", "A window in the editor that records notes as you play along with the song.")
