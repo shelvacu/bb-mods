@@ -345,6 +345,8 @@ pub enum Drag {
     Pan { x: f64, y: f64 },
     Scrub { y: f64, moved: bool },
     Divider { which: u8, x: f64, w: f64 },
+    /// right button held on the spectrogram or MIDI: listening there
+    Listen,
     /// timing tool: the song time grabbed, and whether shift moves the offset
     Retime { sec: f64, offset: bool, moved: bool },
     MidiBox { b0: f64, k0: f64, b1: f64, k1: f64, add: bool },
@@ -394,6 +396,7 @@ pub struct App {
     pub preview: Option<crate::audio::Player>,
     /// the user scrolled during a preview; restart it there once they stop
     pub preview_seek: Option<Instant>,
+    pub listen: Option<Listen>,
     ticks_key: (u64, u64, u64, String),
     /// index into midi.notes of each midi_inst
     pub midi_idx: Vec<u32>,
@@ -488,6 +491,7 @@ impl App {
             seek_dirty: false,
             preview: None,
             preview_seek: None,
+            listen: None,
             ticks_key: (u64::MAX, 0, 0, String::new()),
             midi_idx: Vec::new(),
             midi_sel: HashSet::new(),
@@ -526,12 +530,25 @@ impl App {
         }
     }
 
+    /// Playing the preview from the cursor (not listening elsewhere).
     pub fn previewing(&self) -> bool {
+        self.listen.is_none() && self.audio_playing()
+    }
+
+    pub fn audio_playing(&self) -> bool {
         self.preview.as_ref().is_some_and(|p| p.playing())
     }
 
+    /// Where the audio is, while listening away from the cursor.
+    pub fn listen_beat(&self) -> Option<f64> {
+        self.listen.as_ref()?;
+        let p = self.preview.as_ref().filter(|p| p.playing())?;
+        Some(self.timing.sec_to_beat(p.position()))
+    }
+
     pub fn now_beat(&self) -> f64 {
-        if let Some(p) = self.preview.as_ref().filter(|p| p.playing()) {
+        if self.previewing() {
+            let p = self.preview.as_ref().unwrap();
             return self.timing.sec_to_beat(p.position());
         }
         if self.play.playing {
@@ -979,7 +996,7 @@ impl App {
         } else {
             v.ac = v.target_ac;
         }
-        moving || self.play.playing || self.previewing() || self.preview_seek.is_some()
+        moving || self.play.playing || self.audio_playing() || self.preview_seek.is_some() || self.listen.is_some()
     }
 
     pub fn level_settings_mut(&mut self) -> &mut crate::settings::LevelSettings {
@@ -1012,6 +1029,14 @@ impl App {
         self.moving = Some(build(evs.iter().map(|e| (u32::MAX, e)), &self.schema, 0.0));
         self.moving_gen += 1;
     }
+}
+
+pub struct Listen {
+    /// cursor preview to pick up again afterwards
+    pub resume: Option<f64>,
+    pub started: Instant,
+    pub want: Option<f64>,
+    pub at: f64,
 }
 
 /// To `places` decimals, for values computed rather than typed.
@@ -1084,7 +1109,55 @@ impl App {
         self.preview_seek = None;
     }
 
+    /// Plays from `beat` without moving the cursor, until `listen_stop`.
+    pub fn listen_at(&mut self, beat: f64) {
+        let now = Instant::now();
+        match &mut self.listen {
+            Some(l) => {
+                if (beat - l.at).abs() * self.view.ppb < 2.0 {
+                    return;
+                }
+                l.at = beat;
+                // restarting decodes from a seek; don't on every motion event
+                l.want = Some(beat);
+                if now.duration_since(l.started).as_millis() < 80 {
+                    return;
+                }
+            }
+            None => {
+                let resume = self.previewing().then(|| self.now_beat());
+                if let Some(p) = self.preview.as_mut() {
+                    p.stop();
+                }
+                self.preview_seek = None;
+                self.listen = Some(Listen { resume, started: now, want: Some(beat), at: beat });
+            }
+        }
+        self.listen_tick();
+    }
+
+    /// Starts a listen restart that `listen_at` held back.
+    pub fn listen_tick(&mut self) {
+        let Some(l) = &mut self.listen else { return };
+        let Some(b) = l.want.take() else { return };
+        l.started = Instant::now();
+        let (resume, at) = (l.resume, l.at);
+        self.preview_from(b);
+        self.listen = Some(Listen { resume, started: Instant::now(), want: None, at });
+    }
+
+    pub fn listen_stop(&mut self) {
+        let Some(l) = self.listen.take() else { return };
+        if let Some(p) = self.preview.as_mut() {
+            p.stop();
+        }
+        if let Some(b) = l.resume {
+            self.preview_from(b);
+        }
+    }
+
     pub fn preview_from(&mut self, beat: f64) {
+        self.listen = None;
         let Some(path) = self.doc.snap.song_path.clone() else {
             self.flash_error("the level has no song");
             return;

@@ -40,7 +40,8 @@ Mouse
   ctrl+wheel: zoom time · alt+wheel: zoom angle
   shift+wheel: pan angle (wraps forever)
   alt while dragging: no snapping
-  MIDI/spectrogram: click to seek, drag to scroll
+  MIDI/spectrogram: click to seek, drag to scroll,
+    hold right button to listen there (cursor stays)
 
 Keys
   1-9: place block, side, inverse, mine, hold,

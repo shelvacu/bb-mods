@@ -151,7 +151,8 @@ impl Canvas {
                     let b = ap.view.target_beat;
                     ap.preview_from(b);
                 }
-                if ap.previewing() {
+                ap.listen_tick();
+                if ap.audio_playing() {
                     ap.update_ticks(false);
                 }
                 let m = ap.animate(dt);
@@ -515,6 +516,10 @@ impl Canvas {
             (1.0, 0.8, 0.3)
         };
         rects.push(rect(0.0, g.cy - 1.0, w, 2.0, rgba(cr, cg, cb, 0.85)));
+        if let Some(b) = ap.listen_beat() {
+            let y = g.y(b);
+            rects.push(rect(0.0, y - 1.0, w, 2.0, rgba(0.45, 0.75, 1.0, 0.85)));
+        }
         if ap.play.playing && !ap.settings.follow_play {
             let y = g.y(ap.now_beat());
             rects.push(rect(0.0, y - 1.0, w, 2.0, rgba(cr, cg, cb, 0.85)));
@@ -878,6 +883,11 @@ fn on_motion(ap: &mut app::App, x: f64, y: f64, state: gdk::ModifierType) -> boo
             }
             false
         }
+        Drag::Listen => {
+            ap.listen_at(g.beat_at(y));
+            ap.drag = Drag::Listen;
+            false
+        }
         Drag::Retime { sec, offset, moved } => {
             let moved = moved || ap.mouse_start.is_some_and(|s| (s.1 - y).abs() > 3.0);
             if moved {
@@ -955,6 +965,11 @@ fn on_press(ap: &mut app::App, button: u32, x: f64, y: f64, state: gdk::Modifier
     let in_notes = x >= g.notes.0 && x < g.notes.1;
     let in_lane = x >= g.lane.0 && x < g.lane.1;
     let in_spec = x >= g.spec.0;
+    if button == 3 && (in_spec || g.midi.is_some_and(|m| x >= m.0 && x < m.1)) {
+        ap.listen_at(g.beat_at(y));
+        ap.drag = Drag::Listen;
+        return;
+    }
     if ap.tool == Tool::Timing && button == 1 && (in_notes || in_spec) {
         let sec = ap.timing.beat_to_sec(g.beat_at(y));
         ap.drag = Drag::Retime { sec, offset: shift, moved: false };
@@ -1088,6 +1103,7 @@ fn on_release(ap: &mut app::App, x: f64, y: f64, _state: gdk::ModifierType) {
             let b = ap.snap_beat(g.beat_at(y), false);
             ap.jump_to(b);
         }
+        Drag::Listen => ap.listen_stop(),
         Drag::Retime { moved: true, .. } => ap.retime_apply(),
         Drag::Retime { moved: false, .. } => {
             ap.retime_cancel();

@@ -93,7 +93,9 @@ Columns, left to right, all sharing one time axis (later is up):
   `~/.cache/bb-chart-editor`.
 
 Space previews the song in the editor from the cursor, with a tick on every
-chart note (or MIDI note, or both; View menu), at the speed in the toolbar. P
+chart note (or MIDI note, or both; View menu), at the speed in the toolbar. Holding the right mouse button on the
+spectrogram or MIDI column plays from there instead, without moving the
+cursor (drag to move it, release to stop). P
 playtests in the game from the cursor, R records with `noteRecorder`; the
 recorder's pending notes show in blue with its snap/shift controls and
 Accept/Discard in the inspector. The key and mouse bindings are listed in the
