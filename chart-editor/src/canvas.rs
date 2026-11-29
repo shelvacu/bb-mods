@@ -5,6 +5,7 @@ use crate::app::{self, Drag, HEADER_H, Part, Shared, Tool, is_hold, range, round
 use crate::doc::{Event, Op};
 use crate::render::{self, MidiInst, MidiSlot, NoteSlot, Rect, Renderer, SegSlot, World, mode};
 use crate::spectro::{BINS, TILE};
+use crate::timing::BeatMap;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use serde_json::{Map, json};
@@ -41,6 +42,7 @@ pub struct Canvas {
     pub area: gtk::GLArea,
     renderer: RefCell<Option<Renderer>>,
     uploaded: Cell<(u64, u64, u64)>,
+    sel_beats: RefCell<Vec<f64>>,
     midi_sel_up: Cell<(u64, u64)>,
     ticking: Cell<bool>,
     last_tick: Cell<Option<i64>>,
@@ -86,6 +88,7 @@ impl Canvas {
             area,
             renderer: RefCell::new(None),
             uploaded: Cell::new((u64::MAX, u64::MAX, u64::MAX)),
+            sel_beats: RefCell::new(Vec::new()),
             midi_sel_up: Cell::new((u64::MAX, u64::MAX)),
             ticking: Cell::new(false),
             last_tick: Cell::new(None),
@@ -191,7 +194,9 @@ impl Canvas {
         if base || sel_up != ap.sel_gen {
             r.upload_notes(NoteSlot::Base, &ap.base.notes);
             r.upload_segs(SegSlot::Base, &ap.base.segs);
-            r.upload_notes(NoteSlot::Sel, &ap.selection_insts());
+            let (sel, sel_beats) = ap.selection_insts();
+            r.upload_notes(NoteSlot::Sel, &sel);
+            *self.sel_beats.borrow_mut() = sel_beats;
             r.upload_notes(NoteSlot::Lane, &ap.lane_insts());
         }
         if mov_up != ap.moving_gen {
@@ -358,13 +363,19 @@ impl Canvas {
         r.draw_rects(&rects);
         rects.clear();
 
+        let (note_map, audio_map) = match &ap.retime_map {
+            Some((n, a)) => (n.as_ref(), Some(a)),
+            None => (None, None),
+        };
+
         // MIDI onset guides in the notes column
         let midi_count = ap.midi_beats.len();
         if ap.settings.midi_guides && !ap.midi_onsets.is_empty() {
-            let (a, n) = range(&ap.midi_onsets, blo - 1.0, bhi + 1.0);
             r.clip(Some((g.notes.0 as f32, 0.0, (g.notes.1 - g.notes.0) as f32, h as f32)));
             r.set_world(World { vbeat: g.vbeat, ppb: g.ppb, cy: g.cy, ax: 0.0, ac: 0.0, ppd: 1.0 });
-            r.draw_midi(MidiSlot::Guides, a, n, g.notes.0 as f32, 0.0, (g.notes.1 - g.notes.0) as f32);
+            mapped(r, audio_map, &ap.midi_onsets, blo - 1.0, bhi + 1.0, 0.0, |r, a, n| {
+                r.draw_midi(MidiSlot::Guides, a, n, g.notes.0 as f32, 0.0, (g.notes.1 - g.notes.0) as f32)
+            });
         }
 
         // MIDI column
@@ -372,10 +383,11 @@ impl Canvas {
             r.clip(Some((m.0 as f32, 0.0, (m.1 - m.0) as f32, h as f32)));
             r.set_world(World { vbeat: g.vbeat, ppb: g.ppb, cy: g.cy, ax: 0.0, ac: 0.0, ppd: 1.0 });
             let maxlen = 60.0 * ap.timing.bpm_at(blo) / 60.0 * 8.0;
-            let (a, _) = range(&ap.midi_beats, blo - maxlen, bhi);
-            let (_, z) = range(&ap.midi_beats, blo - maxlen, bhi + 1.0);
             let _ = midi_count;
-            r.draw_midi(MidiSlot::Notes, a, z, m.0 as f32, k0 as f32, ((m.1 - m.0) / (k1 - k0)) as f32);
+            let kw = ((m.1 - m.0) / (k1 - k0)) as f32;
+            mapped(r, audio_map, &ap.midi_beats, blo, bhi + 1.0, maxlen, |r, a, n| {
+                r.draw_midi(MidiSlot::Notes, a, n, m.0 as f32, k0 as f32, kw)
+            });
             if !ap.midi_sel.is_empty() {
                 r.draw_midi(MidiSlot::Sel, 0, usize::MAX, m.0 as f32, k0 as f32, ((m.1 - m.0) / (k1 - k0)) as f32);
             }
@@ -391,18 +403,23 @@ impl Canvas {
             (k0..=k1).map(|k| k as f64 * 360.0)
         };
         let b = &ap.base;
-        let (sa, sn) = range(&b.seg_b0, blo - pad - b.seg_maxlen, bhi + pad);
-        let (na, nn) = range(&b.note_beats, blo - pad, bhi + pad);
         let dim = mode::NORMAL;
         for c in copies(b.amin, b.amax) {
-            r.draw_segs(SegSlot::Base, sa, sn, c, (0.0, 0.0), dim);
+            mapped(r, note_map, &b.seg_b0, blo - pad, bhi + pad, b.seg_maxlen, |r, a, n| {
+                r.draw_segs(SegSlot::Base, a, n, c, (0.0, 0.0), dim)
+            });
         }
         for c in copies(b.amin, b.amax) {
-            r.draw_notes(NoteSlot::Base, na, nn, c, (0.0, 0.0), dim);
+            mapped(r, note_map, &b.note_beats, blo - pad, bhi + pad, 0.0, |r, a, n| {
+                r.draw_notes(NoteSlot::Base, a, n, c, (0.0, 0.0), dim)
+            });
         }
         if !ap.sel.is_empty() {
+            let sb = self.sel_beats.borrow();
             for c in copies(0.0, 360.0) {
-                r.draw_notes(NoteSlot::Sel, 0, usize::MAX, c, (0.0, 0.0), mode::NORMAL);
+                mapped(r, note_map, &sb, blo - pad, bhi + pad, 0.0, |r, a, n| {
+                    r.draw_notes(NoteSlot::Sel, a, n, c, (0.0, 0.0), mode::NORMAL)
+                });
             }
         }
         if let Some(m) = &ap.moving {
@@ -439,8 +456,9 @@ impl Canvas {
             ac: 0.0,
             ppd: 1.0,
         });
-        let (la, ln) = range(&b.lane_beats, blo - pad, bhi + pad);
-        r.draw_notes(NoteSlot::Lane, la, ln, 0.0, (0.0, 0.0), mode::NORMAL);
+        mapped(r, note_map, &b.lane_beats, blo - pad, bhi + pad, 0.0, |r, a, n| {
+            r.draw_notes(NoteSlot::Lane, a, n, 0.0, (0.0, 0.0), mode::NORMAL)
+        });
         r.clip(None);
 
         // overlays
@@ -463,6 +481,7 @@ impl Canvas {
         let x_cols_end = g.midi.map(|m| m.1).unwrap_or(g.notes.1);
         let mut bm_labels: Vec<(String, f64, [f32; 3])> = Vec::new();
         for (b, name, _, col) in ap.bookmarks() {
+            let b = note_map.map_or(b, |m| m.map(b));
             if b < blo - 1.0 || b > bhi + 1.0 {
                 continue;
             }
@@ -565,7 +584,7 @@ impl Canvas {
         }
 
         // cursor beat label
-        let cb_label = format!("{}  {}", fmt_beat((ap.now_beat() * 1000.0).round() / 1000.0), fmt_time(ap.timing.beat_to_sec(ap.now_beat())));
+        let cb_label = format!("{}  {}", fmt_beat((ap.now_beat() * 1000.0).round() / 1000.0), fmt_time(ap.timing_preview.as_ref().unwrap_or(&ap.timing).beat_to_sec(ap.now_beat())));
         r.draw_text(&cb_label, g.notes.1 as f32 - 4.0, g.cy as f32 + 3.0, 1.0, [cr, cg, cb, 1.0]);
 
         let center_msg = if !ap.connected {
@@ -1071,8 +1090,7 @@ fn on_release(ap: &mut app::App, x: f64, y: f64, _state: gdk::ModifierType) {
         }
         Drag::Retime { moved: true, .. } => ap.retime_apply(),
         Drag::Retime { moved: false, .. } => {
-            ap.timing_preview = None;
-            ap.retime_plan = None;
+            ap.retime_cancel();
             let b = ap.snap_beat(g.beat_at(y), false);
             ap.add_tempo_point(b);
         }
@@ -1336,4 +1354,33 @@ fn draw_spec(r: &mut Renderer, ap: &app::App, sp: &crate::spectro::Spectrogram, 
         }
         r.draw_spec(level, tile, &verts, range, off);
     }
+}
+
+/// Calls `draw(first, count)` for the instances (sorted by `beats`) that `map`
+/// puts in [lo, hi], one piece of the map at a time. `back` also takes
+/// instances starting that far before (holds).
+fn mapped(
+    r: &mut Renderer,
+    map: Option<&BeatMap>,
+    beats: &[f64],
+    lo: f64,
+    hi: f64,
+    back: f64,
+    mut draw: impl FnMut(&mut Renderer, usize, usize),
+) {
+    let Some(m) = map else {
+        let (a, n) = range(beats, lo - back, hi);
+        draw(r, a, n);
+        return;
+    };
+    for (k, s) in m.segs.iter().enumerate() {
+        let end = m.segs.get(k + 1).map_or(f64::INFINITY, |n| n.start);
+        let a = beats.partition_point(|b| *b <= s.start).max(beats.partition_point(|b| *b < s.inv(lo) - back));
+        let z = beats.partition_point(|b| *b <= end).min(beats.partition_point(|b| *b <= s.inv(hi)));
+        if z > a {
+            r.set_map(Some(*s));
+            draw(r, a, z - a);
+        }
+    }
+    r.set_map(None);
 }

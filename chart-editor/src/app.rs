@@ -6,7 +6,7 @@ use crate::midi::Midi;
 use crate::render::{FLAG_PENDING, FLAG_TAP, MidiInst, NoteInst, SegInst, kind, split};
 use crate::settings::Settings;
 use crate::spectro::Spectrogram;
-use crate::timing::{Timing, TimingEvent, retimed, timing_events};
+use crate::timing::{BeatMap, Timing, TimingEvent, retimed, timing_events};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -403,6 +403,8 @@ pub struct App {
     pub timing_preview: Option<Timing>,
     /// (timing events before, after) of the running timing drag
     pub retime_plan: Option<(Vec<TimingEvent>, Vec<TimingEvent>)>,
+    /// where the running timing drag moves (notes, audio-locked things)
+    pub retime_map: Option<(Option<BeatMap>, BeatMap)>,
     pub midi_maxlen: f64,
     /// song times of tap-tempo taps
     pub taps: Vec<f64>,
@@ -492,6 +494,7 @@ impl App {
             midi_sel_gen: 0,
             timing_preview: None,
             retime_plan: None,
+            retime_map: None,
             midi_maxlen: 0.0,
             taps: Vec::new(),
         }
@@ -614,14 +617,16 @@ impl App {
         self.midi_onsets = on;
     }
 
-    pub fn selection_insts(&self) -> Vec<NoteInst> {
-        let mut out = Vec::new();
-        for (n, ev) in self.base.notes.iter().zip(&self.base.note_ev) {
+    /// Rings for the selected notes, and their beats.
+    pub fn selection_insts(&self) -> (Vec<NoteInst>, Vec<f64>) {
+        let (mut out, mut beats) = (Vec::new(), Vec::new());
+        for ((n, ev), b) in self.base.notes.iter().zip(&self.base.note_ev).zip(&self.base.note_beats) {
             if n.kind != kind::BOUNCE_GHOST && self.sel.contains(&self.doc.events[*ev as usize].id) {
                 out.push(NoteInst { kind: kind::RING, ..*n });
+                beats.push(*b);
             }
         }
-        out
+        (out, beats)
     }
 
     pub fn lane_insts(&self) -> Vec<NoteInst> {
@@ -1296,11 +1301,20 @@ impl App {
             }
         };
         self.timing_preview = Some(Timing::from_events(&new));
+        let notes = keep.then(|| BeatMap::new(&evs, &new, true));
+        self.retime_map = Some((notes, BeatMap::new(&evs, &new, false)));
         self.retime_plan = Some((evs, new));
+    }
+
+    pub fn retime_cancel(&mut self) {
+        self.timing_preview = None;
+        self.retime_plan = None;
+        self.retime_map = None;
     }
 
     pub fn retime_apply(&mut self) {
         self.timing_preview = None;
+        self.retime_map = None;
         let Some((old_evs, new_evs)) = self.retime_plan.take() else { return };
         let ops = self.retime_ops(&old_evs, &new_evs);
         self.edit("Retime", ops);

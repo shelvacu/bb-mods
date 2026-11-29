@@ -85,6 +85,13 @@ song times; `App::retime_ops` then remaps every later event's `time` (and
 `duration`) through old seconds → new beats. One edit, so one undo step.
 Times are rounded to 1e-6 beats, BPMs to 1e-4.
 
+During a drag nothing is rebuilt: `timing::BeatMap` is that remap as one
+linear piece per old timing point, and `canvas::mapped` draws each piece's
+instance range (buffers are sorted by beat) with the renderer's map set
+(`u_vbeat` = the old beat landing at the view, `u_bscale`). Notes use it
+only with keep-on-audio; MIDI always (it is audio-locked). Holds crossing a
+timing point bend at the point only after release.
+
 ## Known gaps
 
 - Not checked on a real GPU or Wayland yet.
@@ -92,7 +99,5 @@ Times are rounded to 1e-6 beats, BPMs to 1e-4.
   80k events); fine so far, incremental if it hitches.
 - The spectrogram keeps its whole pyramid in RAM (~370 MB for 2 hours) as
   well as on the GPU.
-- While dragging with the timing tool only the spectrogram moves; notes jump
-  to their kept-on-audio places on release.
 - In the Xvfb test setup (no window manager) popovers don't close, so test
   them last or restart the editor.

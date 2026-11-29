@@ -96,7 +96,8 @@ uniform float u_copy;
 uniform vec2 u_shift;
 uniform float u_mode;
 uniform float u_nscale;
-float ypos(vec2 b) { return u_cy - ((b.x - u_vbeat.x) + (b.y - u_vbeat.y) + u_shift.x) * u_ppb; }
+uniform float u_bscale;
+float ypos(vec2 b) { return u_cy - (((b.x - u_vbeat.x) + (b.y - u_vbeat.y)) * u_bscale + u_shift.x) * u_ppb; }
 float xpos(float a) { return u_ax + (a + u_copy + u_shift.y - u_ac) * u_ppd; }
 vec4 ndc(vec2 p) { return vec4(p.x / u_screen.x * 2.0 - 1.0, 1.0 - p.y / u_screen.y * 2.0, 0.0, 1.0); }
 const vec2 CORNER[6] = vec2[](vec2(-1,-1), vec2(1,-1), vec2(1,1), vec2(-1,-1), vec2(1,1), vec2(-1,1));
@@ -250,7 +251,7 @@ uniform float u_kw;
 out vec4 v_color;
 void main() {
     float y0 = ypos(a_beat);
-    float y1 = y0 - a_len * u_ppb;
+    float y1 = y0 - a_len * u_bscale * u_ppb;
     if (y0 - y1 < 1.0) y1 = y0 - 1.0;
     float x0 = u_mx + (a_key - u_kmin) * u_kw;
     float x1 = x0 + max(u_kw - 1.0, 1.0);
@@ -339,7 +340,7 @@ unsafe fn compile(gl: &glow::Context, vs: &str, fs: &str, names: &[&'static str]
         }
         let mut loc = HashMap::new();
         for n in [
-            "u_screen", "u_vbeat", "u_ppb", "u_cy", "u_ax", "u_ac", "u_ppd", "u_copy", "u_shift", "u_mode", "u_nscale",
+            "u_screen", "u_vbeat", "u_ppb", "u_cy", "u_ax", "u_ac", "u_ppd", "u_copy", "u_shift", "u_mode", "u_nscale", "u_bscale",
         ]
         .iter()
         .chain(names)
@@ -495,6 +496,7 @@ pub struct Renderer {
     screen: (f32, f32),
     scale: f32,
     world: World,
+    map: Option<crate::timing::MapSeg>,
     font: pango::FontDescription,
 }
 
@@ -546,6 +548,7 @@ impl Renderer {
                 screen: (1.0, 1.0),
                 scale: 1.0,
                 world: World::default(),
+                map: None,
                 font: pango::FontDescription::from_string("Sans 9"),
             }
         }
@@ -581,6 +584,11 @@ impl Renderer {
         self.world = w;
     }
 
+    /// Draws beats moved by `m` until reset with `None`.
+    pub fn set_map(&mut self, m: Option<crate::timing::MapSeg>) {
+        self.map = m;
+    }
+
     /// Restricts drawing to a logical-pixel rectangle.
     pub fn clip(&self, r: Option<(f32, f32, f32, f32)>) {
         unsafe {
@@ -607,8 +615,11 @@ impl Renderer {
             gl.use_program(Some(p.p));
             let u = |n: &str| p.loc.get(n);
             gl.uniform_2_f32(u("u_screen"), self.screen.0, self.screen.1);
-            let (hi, lo) = split(w.vbeat);
+            // the old beat that lands at the view's beat, so offsets stay small
+            let (vb, sc) = self.map.map_or((w.vbeat, 1.0), |m| (m.inv(w.vbeat), m.scale));
+            let (hi, lo) = split(vb);
             gl.uniform_2_f32(u("u_vbeat"), hi, lo);
+            gl.uniform_1_f32(u("u_bscale"), sc as f32);
             gl.uniform_1_f32(u("u_ppb"), w.ppb as f32);
             gl.uniform_1_f32(u("u_cy"), w.cy as f32);
             gl.uniform_1_f32(u("u_ax"), w.ax as f32);

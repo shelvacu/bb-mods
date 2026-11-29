@@ -159,3 +159,52 @@ pub fn retimed(evs: &[TimingEvent], i: usize, keep_audio: bool, f: impl FnOnce(&
     }
     out
 }
+
+/// One linear piece of a [`BeatMap`]: old beats after `start` go to
+/// `to + (b - lo) * scale`.
+#[derive(Clone, Copy, Debug)]
+pub struct MapSeg {
+    pub start: f64,
+    pub lo: f64,
+    pub to: f64,
+    pub scale: f64,
+}
+
+impl MapSeg {
+    pub fn map(&self, b: f64) -> f64 {
+        self.to + (b - self.lo) * self.scale
+    }
+    pub fn inv(&self, b: f64) -> f64 {
+        self.lo + (b - self.to) / self.scale
+    }
+}
+
+/// Where a retime moves things that stay on the audio: old beat -> new beat,
+/// piecewise linear between the old timing points.
+#[derive(Clone, Debug)]
+pub struct BeatMap {
+    pub segs: Vec<MapSeg>,
+}
+
+impl BeatMap {
+    /// With `hold_before`, beats at or before the play event stay put, as
+    /// retiming leaves events there.
+    pub fn new(old_evs: &[TimingEvent], new_evs: &[TimingEvent], hold_before: bool) -> BeatMap {
+        let (old, new) = (Timing::from_events(old_evs), Timing::from_events(new_evs));
+        let (op, np) = (old.points(), new.points());
+        let mut segs = Vec::new();
+        if hold_before {
+            segs.push(MapSeg { start: f64::NEG_INFINITY, lo: 0.0, to: 0.0, scale: 1.0 });
+        }
+        for (o, n) in op.iter().zip(np) {
+            let start = if segs.is_empty() { f64::NEG_INFINITY } else { o.beat };
+            segs.push(MapSeg { start, lo: o.beat, to: new.sec_to_beat(o.sec), scale: n.bpm / o.bpm });
+        }
+        BeatMap { segs }
+    }
+
+    pub fn map(&self, b: f64) -> f64 {
+        let i = self.segs.partition_point(|s| s.start < b);
+        self.segs[i.saturating_sub(1)].map(b)
+    }
+}
