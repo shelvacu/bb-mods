@@ -592,7 +592,9 @@ impl Canvas {
         let cb_label = format!("{}  {}", fmt_beat((ap.now_beat() * 1000.0).round() / 1000.0), fmt_time(ap.timing_preview.as_ref().unwrap_or(&ap.timing).beat_to_sec(ap.now_beat())));
         r.draw_text(&cb_label, g.notes.1 as f32 - 4.0, g.cy as f32 + 3.0, 1.0, [cr, cg, cb, 1.0]);
 
-        let center_msg = if !ap.connected {
+        let center_msg = if ap.incompatible.is_some() {
+            None
+        } else if !ap.connected {
             Some("Waiting for Beatblock: turn on \"Chart editor link\" in shelly-mod's settings")
         } else if !ap.doc.loaded {
             Some("Open a level in Beatblock's editor")
@@ -601,6 +603,9 @@ impl Canvas {
         };
         if let Some(m) = center_msg {
             r.draw_text(m, ((g.notes.0 + g.notes.1) / 2.0) as f32, (h / 2.0) as f32, 0.5, [1.0, 1.0, 1.0, 0.9]);
+        }
+        if let Some(m) = &ap.incompatible {
+            r.draw_text(m, ((g.notes.0 + g.notes.1) / 2.0) as f32, (h / 2.0) as f32 + 24.0, 0.5, [1.0, 0.45, 0.4, 1.0]);
         }
         if let Some((e, t)) = &ap.error
             && t.elapsed().as_secs_f64() < 5.0

@@ -22,6 +22,14 @@ Why it's built this way (decided with shelvacu, 2026-11-28):
 Newline-delimited JSON on 127.0.0.1:47321 (`SHELLY_EDITOR_PORT`), game is the
 server. Every message has `t`.
 
+Both sides open with `hello` carrying `proto` (`PROTO` in
+`remote-editor.lua` and `bridge.rs`; a cargo test checks they match). Bump it
+whenever either side's messages change incompatibly. On a mismatch the game
+ignores that client (no broadcasts, `error` replies) and draws a red banner;
+the editor ignores the game and shows the mismatch in place of the chart. A
+client whose first message isn't `hello` counts as proto 0 (pre-handshake
+editors).
+
 Game → editor:
 
 - `hello`, then `schema` (`types[type] = {name, chart, tooltip, hideOrder,
@@ -54,7 +62,7 @@ Removal uses `ShellyRemoveSet` (O(n)); the game's `RemoveMultiple` is O(n·m).
 ## Testing
 
 - Protocol: run the rig with `NOBOT=1` and the worktree's `shelly-mod`, then
-  talk to the port from Python (send `open` for
+  talk to the port from Python (send `{"t":"hello","proto":N}` first, then `open` for
   `levels/Finished levels/coderemix/` variant `normal`).
 - GUI: its own Xvfb with the rig's mesa env vars, `GSK_RENDERER=gl`,
   `GDK_BACKEND=x11`, screenshots with ImageMagick `import -window root`,

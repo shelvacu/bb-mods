@@ -593,10 +593,17 @@ impl Ui {
 
     fn handle(self: &Rc<Self>, m: In) {
         let mut ap = self.app.borrow_mut();
+        if ap.incompatible.is_some() && !matches!(m, In::Connected | In::Disconnected) {
+            return;
+        }
         match m {
-            In::Connected => ap.connected = true,
+            In::Connected => {
+                ap.connected = true;
+                ap.incompatible = None;
+            }
             In::Disconnected => {
                 ap.connected = false;
+                ap.incompatible = None;
                 ap.doc.clear();
                 ap.pending = None;
                 ap.pending_gen = 1;
@@ -636,6 +643,17 @@ impl Ui {
                 }
             }
             In::Msg(v) => match v.get("t").and_then(Value::as_str).unwrap_or("") {
+                "hello" => {
+                    let theirs = v.get("proto").and_then(Value::as_u64).unwrap_or(0);
+                    let ours = crate::bridge::PROTO;
+                    if theirs != ours {
+                        let older = if theirs < ours { "the game (shelly-mod is older)" } else { "this editor (it is older)" };
+                        ap.incompatible = Some(format!(
+                            "game speaks link protocol {theirs}, editor {ours}: update and restart {older}"
+                        ));
+                        ap.doc.clear();
+                    }
+                }
                 "play" => {
                     if v.get("stopped").is_some() {
                         ap.play.playing = false;
@@ -841,7 +859,13 @@ impl Ui {
         self.updating.set(true);
         {
             let ap = self.app.borrow();
-            self.conn.set_text(if ap.connected { "● connected" } else { "○ offline" });
+            self.conn.set_text(if ap.incompatible.is_some() {
+                "⚠ version mismatch"
+            } else if ap.connected {
+                "● connected"
+            } else {
+                "○ offline"
+            });
             let title = if ap.doc.loaded {
                 let p = ap.doc.snap.path.trim_end_matches('/');
                 let name = p.rsplit('/').next().unwrap_or(p);

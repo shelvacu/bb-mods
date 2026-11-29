@@ -9,6 +9,10 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Must equal `PROTO` in shelly-mod/features/remote-editor.lua; bump both
+/// when either side's messages change incompatibly.
+pub const PROTO: u64 = 2;
+
 pub enum In {
     Connected,
     Disconnected,
@@ -39,7 +43,11 @@ impl Bridge {
                         continue;
                     };
                     let _ = s.set_nodelay(true);
-                    let Ok(w) = s.try_clone() else { continue };
+                    let Ok(mut w) = s.try_clone() else { continue };
+                    let hello = serde_json::json!({"t": "hello", "proto": PROTO, "app": env!("CARGO_PKG_VERSION")});
+                    if w.write_all(format!("{hello}\n").as_bytes()).is_err() {
+                        continue;
+                    }
                     *shared.lock().unwrap() = Some(w);
                     if tx.send_blocking(In::Connected).is_err() {
                         return;
@@ -107,5 +115,15 @@ fn read_loop(s: TcpStream, tx: &async_channel::Sender<In>) {
         if tx.send_blocking(msg).is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn proto_matches_mod() {
+        let lua = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../shelly-mod/features/remote-editor.lua")).unwrap();
+        let line = lua.lines().find(|l| l.starts_with("local PROTO = ")).unwrap();
+        assert_eq!(line["local PROTO = ".len()..].trim().parse::<u64>().unwrap(), super::PROTO);
     }
 }

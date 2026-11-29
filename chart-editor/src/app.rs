@@ -355,6 +355,8 @@ pub enum Drag {
 pub struct App {
     pub bridge: Bridge,
     pub connected: bool,
+    /// the game's mod speaks another protocol version: why, for the user
+    pub incompatible: Option<String>,
     pub doc: Doc,
     pub schema: Schema,
     pub schema_gen: u64,
@@ -440,6 +442,7 @@ impl App {
         App {
             bridge,
             connected: false,
+            incompatible: None,
             doc: Doc::default(),
             schema: Schema::default(),
             schema_gen: 0,
@@ -804,6 +807,11 @@ impl App {
     }
 
     pub fn send(&mut self, v: Value) {
+        if let Some(m) = &self.incompatible {
+            let m = m.clone();
+            self.flash_error(m);
+            return;
+        }
         if !self.bridge.send(&v) {
             self.flash_error("not connected to the game");
         }

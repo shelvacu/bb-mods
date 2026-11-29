@@ -7,7 +7,8 @@ local socket = require("socket")
 local ffi = require("ffi")
 
 local PORT = tonumber(os.getenv("SHELLY_EDITOR_PORT")) or 47321
-local PROTO = 1
+-- must equal PROTO in chart-editor/src/bridge.rs
+local PROTO = 2
 -- at most this often while something keeps changing (e.g. a drag in game)
 local SNAPSHOT_INTERVAL = 0.1
 
@@ -163,7 +164,9 @@ local function broadcast(msg)
 	end
 	local line = toJson(msg) .. "\n"
 	for _, c in ipairs(clients) do
-		c.out[#c.out + 1] = line
+		if not c.warn then
+			c.out[#c.out + 1] = line
+		end
 	end
 end
 
@@ -712,6 +715,22 @@ local function handle(c, line)
 		send(c, { t = "error", msg = "bad message" })
 		return
 	end
+	if msg.t == "hello" or c.proto ~= PROTO then
+		if c.proto == nil or msg.t == "hello" then
+			-- an editor from before the handshake sends no hello: proto 0
+			c.proto = msg.t == "hello" and tonumber(msg.proto) or 0
+			if c.proto ~= PROTO then
+				local older = c.proto < PROTO and "the chart editor" or "the game (shelly-mod)"
+				c.warn = ("Chart editor speaks link protocol %d, game %d: update and restart %s")
+					:format(c.proto, PROTO, older)
+				print("shelly-mod remoteEditor: " .. c.warn)
+			end
+		end
+		if c.warn then
+			send(c, { t = "error", msg = c.warn })
+		end
+		return
+	end
 	local st = editor()
 	local h = global[msg.t] or (st and handlers[msg.t])
 	if not h then
@@ -866,6 +885,26 @@ function love.update(...)
 	local ok, err = pcall(tick)
 	if not ok then
 		print("shelly-mod remoteEditor: " .. tostring(err))
+	end
+end
+
+local baseDraw = love.draw
+function love.draw(...)
+	baseDraw(...)
+	for _, c in ipairs(clients) do
+		if c.warn and not c.dead then
+			love.graphics.push("all")
+			love.graphics.origin()
+			love.graphics.setCanvas()
+			local f = love.graphics.getFont()
+			local w = f:getWidth(c.warn) + 16
+			love.graphics.setColor(0.5, 0.05, 0.05, 0.9)
+			love.graphics.rectangle("fill", 0, 0, w, f:getHeight() + 10)
+			love.graphics.setColor(1, 1, 1, 1)
+			love.graphics.print(c.warn, 8, 5)
+			love.graphics.pop()
+			break
+		end
 	end
 end
 
