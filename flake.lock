@@ -4,16 +4,16 @@
       "inputs": {
         "depotdownloader-src": "depotdownloader-src",
         "nixpkgs": "nixpkgs",
+        "nixpkgs-compat": "nixpkgs-compat",
         "nixpkgs-lib": "nixpkgs-lib",
-        "nixpkgs-oldlibc": "nixpkgs-oldlibc",
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1795675600,
-        "narHash": "sha256-ZxlG3n3qEbd5BXWh1JQWwpZZBTk9M7NfHhkbwhbRYOw=",
+        "lastModified": 1796365629,
+        "narHash": "sha256-8vcVl2LowUCJg5SoyzaVz94NcFRBesGtpsgs1/5l2KQ=",
         "ref": "refs/heads/master",
-        "rev": "45fc7abfc0b31936b1e35fcc8ee66bfa2d9ca133",
-        "revCount": 308,
+        "rev": "b1e324d1510e42b460c17596a314efaf05cba6e9",
+        "revCount": 318,
         "type": "git",
         "url": "https://git.uninsane.org/shelvacu/beatblock-dissection"
       },
@@ -53,6 +53,21 @@
         "type": "indirect"
       }
     },
+    "nixpkgs-compat": {
+      "locked": {
+        "lastModified": 1688392541,
+        "narHash": "sha256-lHrKvEkCPTUO+7tPfjIcb7Trk6k31rz18vkyqmkeJfY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "ea4c80b39be4c09702b0cb3b42eab59e2ba4f24b",
+        "type": "github"
+      },
+      "original": {
+        "id": "nixpkgs",
+        "ref": "nixos-22.11",
+        "type": "indirect"
+      }
+    },
     "nixpkgs-lib": {
       "locked": {
         "lastModified": 1795321040,
@@ -66,21 +81,6 @@
         "owner": "nix-community",
         "repo": "nixpkgs.lib",
         "type": "github"
-      }
-    },
-    "nixpkgs-oldlibc": {
-      "locked": {
-        "lastModified": 1720535198,
-        "narHash": "sha256-zwVvxrdIzralnSbcpghA92tWu2DV2lwv89xZc8MTrbg=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "205fd4226592cc83fd4c0885a3e4c9c400efabb5",
-        "type": "github"
-      },
-      "original": {
-        "id": "nixpkgs",
-        "ref": "nixos-23.11",
-        "type": "indirect"
       }
     },
     "root": {
