@@ -48,6 +48,36 @@ local VISIT = os.getenv("BOT_VISIT") == "1"
 local WATCHFRAMES = tonumber(os.getenv("BOT_WATCHFRAMES") or "300")
 local MENU_KEYS = { "menu_left", "menu_right", "menu_up", "menu_down" }
 
+
+-- plays every variant of every level under levels/ for BOT_ALLFRAMES frames each;
+-- bot-all-next in the save dir is the index to resume from after a crash
+local ALL = os.getenv("BOT_ALL") == "1"
+local ALLFRAMES = tonumber(os.getenv("BOT_ALLFRAMES") or "300")
+local allList, allIdx = {}, nil
+if ALL then
+	local function scan(dir)
+		for _, f in ipairs(love.filesystem.getDirectoryItems(dir)) do
+			local d = dir .. f .. "/"
+			if love.filesystem.getInfo(d .. "manifest.json") then
+				for _, v in ipairs(dpf.loadJson(d .. "manifest.json").variants or {}) do
+					allList[#allList + 1] = { dir = d, variant = v }
+				end
+			elseif love.filesystem.getInfo(d, "directory") then
+				scan(d)
+			end
+		end
+	end
+	scan("levels/")
+	local function crash(msg)
+		L("CRASH", allIdx, allList[allIdx] and allList[allIdx].dir, allList[allIdx] and allList[allIdx].variant.name, msg)
+		print(debug.traceback())
+		io.stdout:flush()
+		os.exit(3)
+	end
+	-- re-set every frame: BBP and the game install their own
+	ALL_crash = crash
+end
+
 -- logs a hash of this level canvas after each draw with a new cBeat
 local HASHCANVAS = os.getenv("BOT_HASHCANVAS")
 if HASHCANVAS then
@@ -110,12 +140,22 @@ function love.update(d)
 	if press then maininput.pressed = nil end
 	local R = ShellyReplay
 	local p = R.player
-	if cs.name == "Error" then
+	if ALL and love.errorhandler ~= ALL_crash then love.errorhandler = ALL_crash end
+	if ALL and phase == "all" and cs.name == "Error" then
+		local it = allList[allIdx]
+		L("ERROR", allIdx, it.dir, it.variant.name, cs.errorMessage)
+		setPhase("allNext")
+	elseif cs.name == "Error" then
 		L("game hit an error, quitting")
 		love.event.quit()
 		return
 	end
 	if phase == "boot" and frame == 120 then
+		-- "key=value ...": ShellyMod.config overrides
+		for k, v in (os.getenv("BOT_CONFIG") or ""):gmatch("(%w+)=(%w+)") do
+			ShellyMod.config[k] = v == "true" or (v ~= "false" and (tonumber(v) or v))
+			L("config", k, tostring(ShellyMod.config[k]))
+		end
 		local w, h, flags = love.window.getMode()
 		L("window", w, h, "dpiscale", love.graphics.getDPIScale(), "usedpiscale", tostring(flags.usedpiscale),
 			"pixels", love.graphics.getPixelDimensions())
@@ -156,6 +196,49 @@ function love.update(d)
 	elseif phase == "visitEditor" and phaseFrame == 400 then
 		L("visited", cs.name, "level", cs.level ~= nil)
 		love.event.quit()
+	elseif (phase == "boot" and frame > 120 and ALL) or phase == "allNext" then
+		savedata.seenIntroPopups = true
+		if allIdx then
+			allIdx = allIdx + 1
+		else
+			allIdx = tonumber(love.filesystem.read("bot-all-next") or "") or 1
+			L("levels", #allList, "starting at", allIdx)
+		end
+		if allIdx > #allList then
+			love.filesystem.write("bot-all-next", "done")
+			L("ALL DONE")
+			love.event.quit()
+			return
+		end
+		love.filesystem.write("bot-all-next", tostring(allIdx + 1))
+		local it = allList[allIdx]
+		local lf = it.dir .. (it.variant.levelFile or "level.json")
+		local cf = it.dir .. "chart-" .. it.variant.name .. ".json"
+		local fv = (dpf.loadJson(lf) or {}).properties
+		if not love.filesystem.getInfo(lf) or (fv and (fv.formatversion or 0) >= 1 and not love.filesystem.getInfo(cf)) then
+			L("SKIP", allIdx, it.dir, it.variant.name, "no", lf, "or", cf)
+			return
+		end
+		L("LOAD", allIdx, it.dir, it.variant.name)
+		cLevel = it.dir
+		returnData = { state = "Menu", vars = {} }
+		if cs.leave then cs:leave() end
+		if cs.menuMusicManager then cs.menuMusicManager:stop() end
+		cs = bs.load("Game")
+		cs:init(it.dir, it.variant)
+		setPhase("all")
+	elseif phase == "all" then
+		if cs.name == "Game" and not cs.startPending then
+			cs.botStarted = cs.botStarted or phaseFrame
+			aim()
+			if phaseFrame - cs.botStarted >= ALLFRAMES then
+				L("OK", allIdx, "beat", cs.cBeat, "window", love.window.getPosition())
+				setPhase("allNext")
+			end
+		elseif cs.name ~= "Game" then
+			L("OK", allIdx, "left to", cs.name)
+			setPhase("allNext")
+		end
 	elseif phase == "boot" and frame > 120 then
 		-- the menu's first-launch popup would otherwise sit over everything after a quit
 		savedata.seenIntroPopups = true
