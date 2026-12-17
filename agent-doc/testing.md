@@ -33,6 +33,7 @@ Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EX
 `BOT_WATCHFRAMES` (realtime watching before the seeks, default 300),
 `BOT_REALSHADERS=<a|b|...>` (compile shaders whose code contains any of these strings for real despite the passthrough),
 `GALLIUM_DRIVER` (default llvmpipe),
+`RIG_WAYLAND_SCALE=<scale>` (run natively under a headless sway at that output scale instead of Xvfb; screenshot at `$W/shot.png` after `RIG_SHOT_AFTER` seconds, default 15),
 `NOBOT=1`, `BOT_ALLSHADERS=0`.
 
 ## Why it looks like this

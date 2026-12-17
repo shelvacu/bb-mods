@@ -107,3 +107,12 @@ replay replays the recorded steps exactly.
 - Drag and drop needs beatblock-dissection's SDL patch
   (`pkgs/love_12/sdl3-wayland-drop.patch`): stock 3.4.x reads `text/plain`
   instead of `text/uri-list` when both are offered, and gives the source 14 ms.
+
+## Players (2.0.0+)
+
+Players live in `PlayerData.players[i].p`, in per-player canvas coordinates.
+`cs.p` is only a proxy that `GameManager:resetLevel` sets up: reads go to
+player 1 (x/y converted to screen coordinates), writes go to every player.
+So it's nil during `GameManager:initialize`, and `pl == cs.p` is never true;
+compare against `PlayerData.players[1].p`. Scores moved to `player.score`
+(`player.score.misses` etc.).
