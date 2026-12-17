@@ -5,8 +5,8 @@ dump_lua = true
 # Dump a record of every finished play, after the results screen's saveScore
 # (which persists savedata/playedlevels.json, unless accessibility blocks it).
 #
-# loadedImagedata is filtered out of the metadata copy because it's a live
-# love ImageData object, which json.encode can't represent.
+# The metadata copy keeps only what json.encode can represent: loadLevel puts
+# live ImageData in it (loadedImagedata, loadedWipe, ...).
 [[patches]]
 [patches.pattern]
 target = "states/Results.lua"
@@ -15,20 +15,31 @@ function st:leave()
 '''
 position = "before"
 payload = '''
+local function shellyJsonable(v, depth)
+	local t = type(v)
+	if t ~= "table" then
+		return (t == "string" or t == "number" or t == "boolean") and v or nil
+	end
+	if depth > 8 then
+		return nil
+	end
+	local out = {}
+	for k, x in pairs(v) do
+		if type(k) == "string" or type(k) == "number" then
+			out[k] = shellyJsonable(x, depth + 1)
+		end
+	end
+	return out
+end
+
 local shellyOrigSaveScore = st.saveScore
 function st:saveScore(...)
 	shellyOrigSaveScore(self, ...)
 	if ShellyMod.config.playHistory then
-		local filteredMetadata = {}
-		for k, v in pairs(self.level.metadata) do
-			if k ~= "loadedImagedata" then
-				filteredMetadata[k] = v
-			end
-		end
 		local shellyPlayHistoryRecord = {
 			levelPath = cLevel,
-			level = filteredMetadata,
-			variant = self.variant,
+			level = shellyJsonable(self.level.metadata, 0),
+			variant = shellyJsonable(self.variant, 0),
 			pctGrade = self.pctGrade,
 			misses = self.misses,
 			barelies = self.barelies,
