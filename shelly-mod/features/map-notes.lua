@@ -98,11 +98,11 @@ function M.drawRow(item, x, y, xOffset, artistXOffset, selectProgress)
 	if item.variants and #item.variants >= 2 and selectProgress ~= 0 then
 		right = x + cs.variantBoxOffset + (1 - #item.variants) * cs.variantBoxWidth - cs.variantBoxHeight - 8
 	end
-	local left = x + 10 + artistXOffset + font:getWidth(rtf:sanitize_text(item.artist or "")) + 8
+	local left = x + 10 + artistXOffset + font:getWidth(rtf:sanitizeText(item.artist or "")) + 8
 	if badge(note, font, left, right, y + 4) then
 		return
 	end
-	left = x + 10 + xOffset + 2 * font:getWidth(rtf:sanitize_text(item.name or "")) + 8
+	left = x + 10 + xOffset + 2 * font:getWidth(rtf:sanitizeText(item.name or "")) + 8
 	badge(note, font, left, x + 262, y - 23 + math.floor(font:getHeight() / 2))
 end
 
@@ -164,7 +164,7 @@ local function drawEditor()
 	local flags = bit.bor(imgui.ImGuiWindowFlags_AlwaysAutoResize, imgui.ImGuiWindowFlags_NoCollapse,
 		imgui.ImGuiWindowFlags_NoSavedSettings, imgui.ImGuiWindowFlags_NoMove)
 	imgui.Begin("Map note", nil, flags)
-	imgui.TextWrapped(rtf:sanitize_text(e.item.name or "") .. " - " .. (e.item.artist or ""))
+	imgui.TextWrapped(rtf:sanitizeText(e.item.name or "") .. " - " .. (e.item.artist or ""))
 	if e.focus then
 		imgui.SetKeyboardFocusHere()
 		e.focus = false

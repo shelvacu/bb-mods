@@ -8,8 +8,8 @@ dump_lua = true
 [patches.pattern]
 target = "obj/GameManager.lua"
 pattern = '''
-elseif cs.misses > 1 then
-text_print = text_print .. '\n' .. cs.misses .. loc.get("accuracyMissPlural")
+elseif player.score.misses > 1 then
+text_print = text_print .. '\n' .. player.score.misses .. loc.get("accuracyMissPlural")
 end
 '''
 position = "after"

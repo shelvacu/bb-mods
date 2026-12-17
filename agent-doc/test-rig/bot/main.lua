@@ -44,6 +44,7 @@ function bs.load(name, ...)
 	return st
 end
 local KEYS = os.getenv("BOT_KEYS") == "1"
+local VISIT = os.getenv("BOT_VISIT") == "1"
 local WATCHFRAMES = tonumber(os.getenv("BOT_WATCHFRAMES") or "300")
 local MENU_KEYS = { "menu_left", "menu_right", "menu_up", "menu_down" }
 
@@ -114,7 +115,43 @@ function love.update(d)
 		love.event.quit()
 		return
 	end
-	if phase == "boot" and frame > 120 then
+	if phase == "boot" and frame > 120 and VISIT then
+		savedata.seenIntroPopups = true
+		savedata.seenEditorWarning = true
+		love.filesystem.createDirectory("Custom Levels/bot")
+		for _, f in ipairs(love.filesystem.getDirectoryItems(LEVEL)) do
+			love.filesystem.write("Custom Levels/bot/" .. f, love.filesystem.read(LEVEL .. f))
+		end
+		local mm = cs.menuMusicManager or em.init("MenuMusicManager")
+		mm:clearOnBeatHooks()
+		if cs.leave then cs:leave() end
+		cs = bs.load("SongSelect")
+		cs.menuMusicManager = mm
+		cs.topDirectory = "Custom Levels/"
+		cs.allowEditor = true
+		cs:init()
+		for _, it in ipairs(cs.menuItems) do
+			if it.isLevel then
+				ShellyMod.mapNotes.set(it, "bot note")
+				L("noted", it.filename)
+			end
+		end
+		setPhase("visitSongSelect")
+	elseif phase == "visitSongSelect" then
+		if phaseFrame % 40 == 0 then pressNext = MENU_KEYS[rng:random(#MENU_KEYS)] end
+		if phaseFrame == 400 then
+			for _, it in ipairs(cs.menuItems) do
+				if it.isLevel then
+					cs:editLevel(it.filename)
+					break
+				end
+			end
+			setPhase("visitEditor")
+		end
+	elseif phase == "visitEditor" and phaseFrame == 400 then
+		L("visited", cs.name, "level", cs.level ~= nil)
+		love.event.quit()
+	elseif phase == "boot" and frame > 120 then
 		-- the menu's first-launch popup would otherwise sit over everything after a quit
 		savedata.seenIntroPopups = true
 		if os.getenv("BOT_CURSORMODE") then

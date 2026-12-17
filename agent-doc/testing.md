@@ -26,6 +26,7 @@ drives the `replay` player (F6, seeks, F7 then export with `BOT_*` options, Esc)
 totals. It's written for `replay`; adapt the phases for other mods.
 Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EXACT=1`, `BOT_SCALE`, `BOT_RESULTS` (score screen seconds, default 3), `BOT_SONGFADE` (beat), `BOT_PAUSE` (beat), `BOT_END=quit|restart` (at `BOT_END_BEAT`, default 20; watches that cut-short play), `BOT_COSTUME` (costume name), `BOT_CURSORMODE` (e.g. `default` for the OS cursor; the game's default is `large`), `BOT_TAMPER=1` (adds a file to the level before watching, so the replay should report the level differs),
 `BOT_WATCH=<savedata path>` (watch that replay instead of the one just recorded),
+`BOT_VISIT=1` (instead of playing: copies the level into `Custom Levels/bot/`, notes it in map-notes, browses song select with random menu keys, then opens it in the editor and quits),
 `BOT_KEYS=1` (presses a random menu_left/right/up/down every 7 frames while playing),
 `BOT_HASHCANVAS=<vfx canvas id>` (logs that canvas (hex if at most 256 bytes, else an md5) after each draw with a new cBeat; compare the play's lines with an exact export's),
 `BOT_DECOSHADER=<deco shader name>` (adds that deco shader's `time` and `em.paused` to the canvas lines),
