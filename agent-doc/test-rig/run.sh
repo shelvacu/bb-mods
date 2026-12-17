@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # usage: run.sh <workdir> [mod dirs to install...]
-# env: NOBOT=1 skips the bot; BOT_* vars are read by bot/main.lua
+# env: NOBOT=1 skips the bot; BOT_* vars are read by bot/main.lua;
+# RIG_WAYLAND_SCALE=1.5 runs natively under a headless sway at that scale
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mkdir -p "$1" && cd "$1" && pwd); shift
@@ -45,4 +46,17 @@ export BOT_ALLSHADERS=${BOT_ALLSHADERS-1} LOVELY_MOD_DIR=$MODS ALSOFT_DRIVERS=nu
 export PATH=$PATH:$XDO/bin
 # for Xvfb's GLX; without it SDL only gets GLES (over EGL), or no context at all
 export LD_LIBRARY_PATH=$MESA/lib:$GLVND/lib LIBGL_DRIVERS_PATH=$MESA/lib/dri GALLIUM_DRIVER=${GALLIUM_DRIVER:-llvmpipe}
+if [[ ${RIG_WAYLAND_SCALE:-} ]]; then
+  SWAY=$(b nixpkgs#sway); GRIM=$(b nixpkgs#grim)
+  export XDG_RUNTIME_DIR=$W/run WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 SDL_VIDEO_DRIVER=wayland
+  unset DISPLAY WAYLAND_DISPLAY
+  mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+  cat > "$W/sway.conf" <<SW
+xwayland disable
+output HEADLESS-1 resolution 1920x1200 scale $RIG_WAYLAND_SCALE
+exec sh -c '"$W/inner.sh"; $SWAY/bin/swaymsg exit'
+exec sh -c 'sleep \${RIG_SHOT_AFTER:-15}; $GRIM/bin/grim "$W/shot.png"; $SWAY/bin/swaymsg -t get_tree > "$W/tree.json"'
+SW
+  exec "$SWAY/bin/sway" -c "$W/sway.conf"
+fi
 exec "$XVFB/bin/xvfb-run" -a -s "-screen 0 1280x800x24" "$W/inner.sh"

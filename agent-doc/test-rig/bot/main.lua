@@ -115,6 +115,11 @@ function love.update(d)
 		love.event.quit()
 		return
 	end
+	if phase == "boot" and frame == 120 then
+		local w, h, flags = love.window.getMode()
+		L("window", w, h, "dpiscale", love.graphics.getDPIScale(), "usedpiscale", tostring(flags.usedpiscale),
+			"pixels", love.graphics.getPixelDimensions())
+	end
 	if phase == "boot" and frame > 120 and VISIT then
 		savedata.seenIntroPopups = true
 		savedata.seenEditorWarning = true

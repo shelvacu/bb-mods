@@ -105,12 +105,16 @@ end
 function GameManager:setWindowPositionFromPlayer()
 	local displayInfo = self:getDisplayInfo()
 	local ws = helpers.windowSizes()
-	local player_dx = (cs.p.x - project.res.cx) / project.res.x * ws.x
-	local player_dy = (cs.p.y - project.res.cy) / project.res.y * ws.y
+	-- cs.p only exists from resetLevel on, so convert player 1's canvas coordinates as it does
+	local p1 = PlayerData.players[1].p
+	local px = p1.x / PlayerData.canvasW * project.res.x
+	local py = p1.y / PlayerData.canvasH * project.res.y
+	local player_dx = (px - project.res.cx) / project.res.x * ws.x
+	local player_dy = (py - project.res.cy) / project.res.y * ws.y
 	self:setWindowPosition(displayInfo.centerWindowX - player_dx, displayInfo.centerWindowY - player_dy)
 end
 
--- Upstream calls these inline, right after `cs.p = em.init('Player', ...)` and
+-- Upstream calls these inline, right after creating the player and
 -- right after drawHud(). Wrapping the methods gets to the same place without
 -- needing to patch obj/GameManager.lua.
 

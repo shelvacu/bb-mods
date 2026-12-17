@@ -1562,7 +1562,7 @@ function R.beatHook()
 end
 
 function R.angleHook(pl)
-	if pl ~= cs.p then
+	if pl ~= PlayerData.players[1].p then
 		return
 	end
 	if rec and rec.cur and cs == rec.state then

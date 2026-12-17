@@ -9,11 +9,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797508414,
-        "narHash": "sha256-b3IN469TqCpSIoszhaA+4CIJ1+RAZDV39Xu6mdYFPzI=",
+        "lastModified": 1797515189,
+        "narHash": "sha256-Cqct4UqEyF0G911qKhFtrl/a4RwaUZ5eHHWPJ1QHb0k=",
         "ref": "refs/heads/master",
-        "rev": "bfc78e3a02743f717759cf7a6d2b286f9311cd72",
-        "revCount": 342,
+        "rev": "7d2651c3b2053db15871ab11234d93af2630ca4c",
+        "revCount": 343,
         "type": "git",
         "url": "https://git.uninsane.org/shelvacu/beatblock-dissection"
       },
