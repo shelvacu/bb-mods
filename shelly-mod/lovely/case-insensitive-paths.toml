@@ -39,3 +39,14 @@ if (ShellyMod or require("shelly-mod")).config.caseInsensitivePaths then require
 '''
 match_indent = true
 times = 1
+
+[[patches]]
+[patches.pattern]
+target = "threads/decoLoad.lua"
+pattern = 'love.image = require "love.image"'
+position = "after"
+payload = '''
+if (ShellyMod or require("shelly-mod")).config.caseInsensitivePaths then require("shelly-mod.case-insensitive-paths")() end
+'''
+match_indent = true
+times = 1
