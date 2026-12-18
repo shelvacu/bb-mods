@@ -31,7 +31,7 @@ toggle("escSelectsExit", "Esc selects exit", "On the main menu, back/escape move
 toggle("devLevelSelect", "Dev level select", "Always show the developer level select on the main menu.")
 
 imgui.SeparatorText("Fixes")
-toggle("linuxDpi", "Ignore display scaling on Linux", "Otherwise e.g. 150% scaling under XWayland renders the game bigger than its window.", true)
+toggle("linuxDpi", "Ignore display scaling on Linux", "Draw the game 1:1 in real pixels, as without scaling. Otherwise e.g. 150% scaling renders the game bigger than its window (XWayland) or upscales the whole window (native Wayland).", true)
 toggle("costumeDrawStick", "Per-costume paddle handle", "costume.json can set shellyDrawStick to false to hide the paddle handle.")
 toggle("decoIdMissing", "Fix decos without ids", "Give decos/textdecos saved with a blank id the id ID_MISSING (once per level), so they render.")
 toggle("jsonErrorPaths", "JSON error paths", "json.encode errors say where in the structure the bad value was.")

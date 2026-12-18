@@ -3,7 +3,9 @@ version = "1.0.0"
 dump_lua = true
 
 # The same as setting project.forceDPIScale = true and project.useDPIScale =
-# false, but only on Linux, and still overridable by those.
+# false, but only on Linux, and still overridable by those. highdpi gives a
+# buffer in real pixels on native Wayland, where the window is sized in
+# logical units; shuv then divides the window size by the pixel density.
 [[patches]]
 [patches.pattern]
 target = "conf.lua"
@@ -12,6 +14,7 @@ position = "before"
 payload = '''
 if jit.os == "Linux" and ShellyMod.config.linuxDpi then
 	t.window.usedpiscale = false
+	t.highdpi = true
 end
 '''
 match_indent = true
@@ -24,9 +27,22 @@ target = "lib/shuv.lua"
 pattern = "if project.forceDPIScale then"
 position = "before"
 payload = '''
+local shellyDensity = 1
 if jit.os == "Linux" and ShellyMod.config.linuxDpi then
 	flags.usedpiscale = false
+	flags.highdpi = true
+	-- not getNativeDPIScale: that includes the content scale, which X11 reports without changing the pixel density
+	shellyDensity = love.graphics.getPixelWidth() / love.window.getMode()
 end
 '''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "lib/shuv.lua"
+pattern = "love.window.setMode(project.res.x*shuv.scale, project.res.y*shuv.scale,flags)"
+position = "at"
+payload = "love.window.setMode(math.floor(project.res.x*shuv.scale/shellyDensity + 0.5), math.floor(project.res.y*shuv.scale/shellyDensity + 0.5),flags)"
 match_indent = true
 times = 1

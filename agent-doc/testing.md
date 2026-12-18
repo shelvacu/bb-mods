@@ -36,6 +36,7 @@ Env: `BOT_LEVEL`, `BOT_VARIANT`, `BOT_FPS` (export fps), `BOT_INTERP=1`, `BOT_EX
 `BOT_REALSHADERS=<a|b|...>` (compile shaders whose code contains any of these strings for real despite the passthrough),
 `GALLIUM_DRIVER` (default llvmpipe),
 `RIG_WAYLAND_SCALE=<scale>` (run natively under a headless sway at that output scale instead of Xvfb; screenshot at `$W/shot.png` after `RIG_SHOT_AFTER` seconds, default 15),
+`RIG_KWIN_SCALE=<scale>` (run under `kwin_wayland --virtual`, 2560x1600 or `RIG_KWIN_W`/`RIG_KWIN_H`, with the output scale set by `kscreen-doctor`; kwin's own `--scale` only multiplies the resolution. `RIG_KWIN_X11=1` runs the game through KWin's Xwayland. No screenshot: spectacle crashed the virtual KWin. Run with `WAYLAND_DEBUG=1` and grep `preferred_scale`, `toplevel#*.configure(`, `set_destination`, `create_buffer` to see logical vs buffer size),
 `NOBOT=1`, `BOT_ALLSHADERS=0`.
 
 ## Why it looks like this
