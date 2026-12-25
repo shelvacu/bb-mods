@@ -1,0 +1,65 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+
+[[patches]]
+[patches.pattern]
+target = "main.lua"
+pattern = "mountedWorkshop = true"
+position = "after"
+payload = '''
+love.filesystem.write("shelly-workshop-path.txt", realPath)
+'''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "main.lua"
+pattern = "function love.audiodisconnected(sources)"
+position = "before"
+payload = '''
+if not project.useSteamAPI then
+	local fs = love.filesystem
+	local function mount(path)
+		if not path or path == "" then return false end
+		if not fs.mountFullPath(path, "Workshop", "read") then return false end
+		if #fs.getDirectoryItems("Workshop") > 0 then return true end
+		fs.unmountFullPath(path)
+		return false
+	end
+
+	local function library(root)
+		return root and mount(root .. "/steamapps/workshop/content/3045200")
+	end
+
+	local home = os.getenv("HOME")
+	local root = fs.getSource():gsub("\\", "/"):match("^(.*)/steamapps/common/")
+	project.mountedWorkshop = mount(fs.read("shelly-workshop-path.txt"))
+		or library(root)
+		or (home and (library(home .. "/.local/share/Steam")
+			or library(home .. "/.steam/steam")
+			or library(home .. "/Library/Application Support/Steam")))
+		or library((os.getenv("ProgramFiles(x86)") or "C:/Program Files (x86)") .. "/Steam")
+end
+'''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "states/Menu.lua"
+pattern = "if project.useSteamAPI then"
+position = "at"
+payload = "if project.useSteamAPI or project.mountedWorkshop then"
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "states/SongSelect.lua"
+pattern = "if self.topDirectory == 'Workshop/' then"
+position = "at"
+payload = "if project.useSteamAPI and self.topDirectory == 'Workshop/' then"
+match_indent = true
+times = 1

@@ -42,6 +42,10 @@ enabled state are kept. Other arguments go to the dissection's runner.
 
 ## Features
 
+Downloaded Workshop maps stay playable with Steam closed. If the Workshop
+menu is missing, launch once with Steam running so the mod can remember
+your library location. Steam still handles downloads and updates.
+
 | Toggle | What it does |
 | --- | --- |
 | `crankWindow` | Moves the OS window every frame so Cranky stays put on your desktop and the world slides around them. Includes the matching mouse-coordinate correction, so aiming still works while the window is moving. |
